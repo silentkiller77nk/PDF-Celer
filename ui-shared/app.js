@@ -1,6 +1,11 @@
 import { advanceWorkflow, createInitialState, isDeveloperMode, layoutForWidth, openTool } from "./app-state.js";
 import { getTool } from "./components.js";
-import { capturePhoto, openFile, saveFile, shareFile } from "../platform/platform.js";
+import { capturePhoto, openFile, pickMultipleFiles, saveFile, shareFile } from "../platform/platform.js";
+import { formatFileSize } from "./format.js";
+import { inspectPdfFile } from "./pdf/inspect.js";
+import { mergePdfs } from "./pdf/merge.js";
+import { everyPageRanges, parsePageRanges, splitPdf } from "./pdf/split.js";
+import { createZip } from "./pdf/zip.js";
 import { cancelViewerPassword, submitViewerPassword, syncViewer } from "./screens/viewer.js";
 import { storage } from "./storage.js";
 import { render as renderView } from "./router/render.js";
@@ -28,7 +33,13 @@ const state = Object.assign(createInitialState(), {
   pdfLoading: false,
   pdfPageCount: 0,
   pdfPasswordRequired: false,
-  pdfPasswordError: ""
+  pdfPasswordError: "",
+  pageRange: "1-3",
+  splitMode: "range",
+  toolError: "",
+  toolBusy: false,
+  result: null,
+  processingRun: null
 });
 
 const render = () => {
@@ -52,14 +63,50 @@ function showToast(message) {
   }, 3000);
 }
 
-function formatFileSize(bytes) {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function pdfFileRecord(file) {
   return { name: file.name, size: formatFileSize(file.size), pages: 1, file };
+}
+
+function toolFileEntry(file, inspection) {
+  return {
+    name: file.name,
+    size: formatFileSize(file.size),
+    pages: inspection.pages,
+    file,
+    status: inspection.status,
+    error: inspection.error
+  };
+}
+
+async function addToolFiles(files, { replace = false } = {}) {
+  if (!files.length) return "No file selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  render();
+
+  const entries = [];
+  try {
+    for (const file of files) {
+      const inspection = await inspectPdfFile(file);
+      entries.push(toolFileEntry(file, inspection));
+    }
+  } finally {
+    state.toolBusy = false;
+  }
+
+  state.files = replace ? entries : [...state.files, ...entries];
+  const problems = entries.filter((entry) => entry.status !== "ready");
+  if (problems.length) {
+    state.toolError = problems.map((entry) => `${entry.name}: ${entry.error}`).join(" ");
+  }
+  render();
+
+  if (!problems.length) {
+    return entries.length === 1 ? "File added" : `${entries.length} files added`;
+  }
+  return entries.some((entry) => entry.status === "ready")
+    ? `${problems.length} file${problems.length === 1 ? "" : "s"} skipped`
+    : "No readable PDFs were added";
 }
 
 function openPdfFile(file) {
@@ -77,6 +124,8 @@ function openPdfFile(file) {
 }
 
 function setScreen(screen) {
+  if (screen !== "result") state.result = null;
+  if (screen !== "processing") state.processingRun = null;
   state.screen = screen;
   state.dialog = null;
   state.plusMenu = false;
@@ -96,7 +145,131 @@ async function runPlatform(operation, message) {
   }
 }
 
+async function runMerge(runId) {
+  const entries = state.files;
+  const outcome = await mergePdfs(entries, {
+    onProgress: ({ done, total }) => {
+      if (state.processingRun !== runId) return;
+      state.progress = total ? Math.round((done / total) * 100) : 0;
+      render();
+    }
+  });
+  if (state.processingRun !== runId) return;
+
+  const firstName = entries.find((entry) => !entry.status || entry.status === "ready")?.name ?? "Merged document.pdf";
+  const base = firstName.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "merge",
+    name: `${base} - merged.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    files: outcome.mergedFiles,
+    failures: outcome.failures
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.screen = "result";
+  state.step = 3;
+  // Files are no longer needed once their pages are in the merged document.
+  state.files = [];
+  render();
+  if (outcome.failures.length) {
+    showToast(`${outcome.failures.length} file${outcome.failures.length === 1 ? "" : "s"} skipped`);
+  }
+}
+
+async function runSplit(runId) {
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF to split.");
+
+  let ranges;
+  if ((state.splitMode ?? "range") === "every") {
+    ranges = everyPageRanges(entry.pages);
+  } else {
+    const parsed = parsePageRanges(state.pageRange ?? "1-3", entry.pages);
+    if (parsed.error) {
+      state.processingRun = null;
+      state.progress = 0;
+      state.toolError = parsed.error;
+      state.screen = "tool";
+      state.step = 2;
+      render();
+      showToast(parsed.error);
+      return;
+    }
+    ranges = parsed.ranges;
+  }
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outputs;
+  try {
+    ({ outputs } = await splitPdf({
+      bytes,
+      name: entry.name,
+      ranges,
+      onProgress: ({ done, total }) => {
+        if (state.processingRun !== runId) return;
+        state.progress = total ? Math.round((done / total) * 100) : 0;
+        render();
+      }
+    }));
+  } finally {
+    bytes = null;
+  }
+  if (state.processingRun !== runId) return;
+
+  for (const output of outputs) output.size = output.bytes.byteLength;
+  const single = outputs.length === 1;
+  const resultBytes = single
+    ? outputs[0].bytes
+    : createZip(outputs.map((output) => ({ name: output.name, data: output.bytes })));
+  for (const output of outputs) output.bytes = null;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "split",
+    name: single ? outputs[0].name : `${base} - split.zip`,
+    bytes: resultBytes,
+    size: resultBytes.byteLength,
+    pageCount: outputs.reduce((sum, output) => sum + output.pageCount, 0),
+    outputs,
+    multiFile: !single,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.screen = "result";
+  state.step = 3;
+  // The source file bytes are copied into the outputs and the originals are dropped.
+  state.files = [];
+  render();
+}
+
 function startProcessing() {
+  const toolId = state.activeTool;
+  if (toolId === "merge" || toolId === "split") {
+    const runId = Symbol("processing");
+    state.processingRun = runId;
+    state.screen = "processing";
+    state.step = 3;
+    state.progress = 0;
+    state.toolError = "";
+    render();
+
+    const job = toolId === "merge" ? runMerge(runId) : runSplit(runId);
+    job.catch((error) => {
+      if (state.processingRun !== runId) return;
+      state.processingRun = null;
+      state.progress = 0;
+      state.errorMessage = error?.message || "The file could not be processed.";
+      setScreen("error");
+    });
+    return;
+  }
+
   state.screen = "processing";
   state.step = 3;
   state.progress = 0;
@@ -115,6 +288,11 @@ function startProcessing() {
 }
 
 function backWorkflow() {
+  if (state.activeTool === "merge" || state.activeTool === "split") {
+    state.files = [];
+    state.toolError = "";
+    state.result = null;
+  }
   state.screen = "tools";
   state.step = 1;
 }
@@ -138,8 +316,13 @@ app.addEventListener("click", async (event) => {
     const next = openTool(state, button.dataset.tool);
     if (next !== state) {
       Object.assign(state, next);
-      state.fileName = state.fileName || "Sample document.pdf";
-      state.outputName = `${state.fileName.replace(/\.pdf$/i, "")} - ${getTool(button.dataset.tool).name.toLowerCase()}.pdf`;
+      if (state.activeTool === "merge" || state.activeTool === "split") {
+        state.outputName = "";
+        state.pageRange = state.pageRange || "1-3";
+      } else {
+        state.fileName = state.fileName || "Sample document.pdf";
+        state.outputName = `${state.fileName.replace(/\.pdf$/i, "")} - ${getTool(button.dataset.tool).name.toLowerCase()}.pdf`;
+      }
       render();
     }
     return;
@@ -211,18 +394,34 @@ app.addEventListener("click", async (event) => {
   }
   switch (action) {
     case "open-file":
-    case "add-file":
       await runPlatform(openFile, (file) => {
         if (!file) return "No file selected";
-        if (action === "add-file") {
-          state.files = [...state.files, pdfFileRecord(file)];
-          state.fileName = file.name;
-          state.recent = true;
-          render();
-          return "File added";
-        }
         openPdfFile(file);
         return "Opening PDF";
+      });
+      break;
+    case "add-file":
+      if (state.activeTool === "merge") {
+        const files = await pickMultipleFiles();
+        showToast(await addToolFiles(files));
+        break;
+      }
+      if (state.activeTool === "split") {
+        const file = await openFile();
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addToolFiles([file], { replace: true }));
+        break;
+      }
+      await runPlatform(openFile, (file) => {
+        if (!file) return "No file selected";
+        state.files = [...state.files, pdfFileRecord(file)];
+        state.fileName = file.name;
+        state.recent = true;
+        render();
+        return "File added";
       });
       break;
     case "create-new":
@@ -265,7 +464,22 @@ app.addEventListener("click", async (event) => {
       render();
       break;
     case "next-step":
-      if (!state.files.length) {
+      if (state.activeTool === "merge") {
+        if (!state.files.some((file) => !file.status || file.status === "ready")) {
+          showToast("Add at least one readable PDF to merge");
+          break;
+        }
+      } else if (state.activeTool === "split") {
+        const file = state.files[0];
+        if (!file) {
+          showToast("Choose a PDF to split");
+          break;
+        }
+        if (file.status && file.status !== "ready") {
+          showToast(file.error || "Choose a readable PDF");
+          break;
+        }
+      } else if (!state.files.length) {
         showToast("Add at least one sample file to continue");
         break;
       }
@@ -281,6 +495,8 @@ app.addEventListener("click", async (event) => {
       break;
     case "cancel-processing":
       window.clearInterval(startProcessing.timer);
+      state.processingRun = null;
+      state.progress = 0;
       state.screen = "tool";
       state.step = 2;
       render();
@@ -291,6 +507,18 @@ app.addEventListener("click", async (event) => {
       break;
     case "save-result":
     case "save-editor":
+      if (action === "save-result" && state.result?.bytes) {
+        try {
+          const saved = await saveFile(state.result.bytes, state.result.name);
+          if (!saved.saved) throw new Error("Save is unavailable in this browser.");
+          showToast(`Saved ${saved.name}`);
+        } catch (error) {
+          console.error(error);
+          state.errorMessage = "The file could not be saved. Please try again.";
+          setScreen("error");
+        }
+        break;
+      }
       await runPlatform(() => saveFile({ name: state.outputName }), (result) => `Saved ${result.name}`);
       if (action === "save-editor") state.editorChanged = false;
       render();

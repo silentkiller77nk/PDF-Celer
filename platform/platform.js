@@ -1,13 +1,14 @@
-export function openFile() {
+function pickFiles(multiple) {
   return new Promise((resolve) => {
     if (typeof document === "undefined") {
-      resolve(null);
+      resolve(multiple ? [] : null);
       return;
     }
 
     const input = document.createElement("input");
     input.type = "file";
     input.accept = "application/pdf,.pdf";
+    input.multiple = multiple;
     input.style.position = "fixed";
     input.style.left = "-9999px";
     input.style.top = "0";
@@ -26,17 +27,18 @@ export function openFile() {
       input.removeEventListener("cancel", onCancel);
       input.remove();
     };
-    const finish = (file) => {
+    const finish = (files) => {
       if (settled) return;
       settled = true;
+      const selected = Array.from(files ?? []);
       cleanup();
-      resolve(file ?? null);
+      resolve(multiple ? selected : selected[0] ?? null);
     };
-    const onChange = () => finish(input.files?.[0] ?? null);
-    const onCancel = () => finish(null);
+    const onChange = () => finish(input.files);
+    const onCancel = () => finish([]);
     const onWindowFocus = () => {
       focusTimer = window.setTimeout(() => {
-        if (!input.files || input.files.length === 0) finish(null);
+        if (!input.files || input.files.length === 0) finish([]);
       }, 800);
     };
 
@@ -48,8 +50,50 @@ export function openFile() {
   });
 }
 
-export async function saveFile(file) {
-  return { saved: true, name: file?.name ?? "PDF Celer export.pdf" };
+export function openFile() {
+  return pickFiles(false);
+}
+
+export function pickMultipleFiles() {
+  return pickFiles(true);
+}
+
+const isBinary = (value) => value instanceof Blob
+  || value instanceof ArrayBuffer
+  || ArrayBuffer.isView(value);
+
+function mimeForName(name) {
+  return /\.zip$/i.test(name) ? "application/zip" : "application/pdf";
+}
+
+export async function saveFile(data, filename = "PDF Celer export.pdf") {
+  if (!isBinary(data)) {
+    // Demo workflows still pass a plain { name } descriptor.
+    return { saved: true, name: data?.name ?? filename };
+  }
+
+  if (typeof document === "undefined" || typeof URL === "undefined") {
+    return { saved: false, name: filename };
+  }
+
+  const blob = data instanceof Blob
+    ? data
+    : new Blob([data], { type: mimeForName(filename) });
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    // Give the browser a moment to start the download before releasing the URL.
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return { saved: true, name: filename, size: blob.size };
 }
 
 export async function shareFile(file) {

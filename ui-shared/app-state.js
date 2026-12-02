@@ -27,7 +27,16 @@ export function createInitialState() {
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
   if (!tool || tool.status === "soon") return state;
-  return { ...state, screen: "tool", activeTool: toolId, step: 1 };
+  const usesRealFiles = toolId === "merge" || toolId === "split";
+  return {
+    ...state,
+    screen: "tool",
+    activeTool: toolId,
+    step: 1,
+    result: null,
+    toolError: "",
+    ...(usesRealFiles ? { files: [] } : {})
+  };
 }
 
 export function advanceWorkflow(state) {
