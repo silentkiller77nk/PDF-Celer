@@ -32,6 +32,12 @@ const PAGE_TOOLS = new Set([
   "insert-blank-page"
 ]);
 
+const STAMP_TOOLS = new Set([
+  "page-numbers",
+  "add-watermark",
+  "header-and-footer"
+]);
+
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
   if (!tool || tool.status === "soon") return state;
@@ -39,7 +45,8 @@ export function openTool(state, toolId) {
     || toolId === "split"
     || toolId === "image-to-pdf"
     || toolId === "pdf-to-image"
-    || PAGE_TOOLS.has(toolId);
+    || PAGE_TOOLS.has(toolId)
+    || STAMP_TOOLS.has(toolId);
   return {
     ...state,
     screen: "tool",
@@ -55,6 +62,7 @@ export function openTool(state, toolId) {
           pageRange: ""
         }
       : {}),
+    ...(STAMP_TOOLS.has(toolId) ? { pageRange: "all" } : {}),
     ...(usesRealFiles ? { files: [] } : {})
   };
 }

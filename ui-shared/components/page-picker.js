@@ -209,7 +209,16 @@ async function openPickerDocument(file) {
 }
 
 export function syncPagePicker(state) {
-  const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
+  const PAGE_TOOLS = new Set([
+    "rotate-pages",
+    "delete-pages",
+    "extract-pages",
+    "reorder-pages",
+    "insert-blank-page",
+    "page-numbers",
+    "add-watermark",
+    "header-and-footer"
+  ]);
   if (state.screen !== "tool" || !PAGE_TOOLS.has(state.activeTool) || state.step !== 2) {
     if (pickerSession.file || pickerSession.doc || pickerSession.loadingTask) {
       destroyPagePickerSession();

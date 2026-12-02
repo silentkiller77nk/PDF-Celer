@@ -12,7 +12,9 @@
     "vite": "8.4.1"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "1.1.1",
     "pdf-lib": "1.17.1",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "regenerator-runtime": "0.14.1"
   }
 }

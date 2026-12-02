@@ -190,6 +190,116 @@ function insertBlankOptions(state) {
     </div>`;
 }
 
+function pageNumbersOptions(state) {
+  const position = state.numberPosition ?? "bottom-center";
+  const format = state.numberFormat ?? "num";
+  const pageCount = state.files.find((f) => !f.status || f.status === "ready")?.pages ?? 1;
+  const positions = [
+    ["top-left", "Top left"],
+    ["top-center", "Top center"],
+    ["top-right", "Top right"],
+    ["bottom-left", "Bottom left"],
+    ["bottom-center", "Bottom center"],
+    ["bottom-right", "Bottom right"]
+  ];
+  return `<div class="field"><span class="field-title">Position</span>
+      <div class="choice-row" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+        ${positions.map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="numberPosition:${val}" aria-pressed="${position === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Format</span>
+      <div class="choice-row">
+        ${[["num", "1"], ["page-of", "Page 1 of N"], ["slash", "1 / N"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="numberFormat:${val}" aria-pressed="${format === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+      <div class="field"><label for="number-start">Start</label><input id="number-start" class="text-input" type="number" min="1" value="${state.numberStart ?? 1}" data-input="number-start"></div>
+      <div class="field"><label for="number-font-size">Size</label><input id="number-font-size" class="text-input" type="number" min="6" max="48" value="${state.numberFontSize ?? 11}" data-input="number-font-size"></div>
+      <div class="field"><label for="number-margin">Margin</label><input id="number-margin" class="text-input" type="number" min="4" max="100" value="${state.numberMargin ?? 28}" data-input="number-margin"></div>
+    </div>
+    ${renderPageRangeField({
+      label: "Page range",
+      toolId: "page-numbers",
+      value: state.pageRange ?? "all",
+      pageCount,
+      placeholder: "all or 1-3, 5"
+    })}
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+      <input type="checkbox" data-toggle="skipFirstPage" ${state.skipFirstPage ? "checked" : ""}> Skip first page
+    </label>`;
+}
+
+function watermarkOptions(state) {
+  const color = state.watermarkColor ?? "#ff6b3d";
+  const opacity = state.watermarkOpacity ?? 30;
+  const rotation = Number(state.watermarkRotation ?? 45);
+  const position = state.watermarkPosition ?? "center";
+  const pageCount = state.files.find((f) => !f.status || f.status === "ready")?.pages ?? 1;
+  return `<div class="field"><label for="watermark-text">Watermark text</label><input id="watermark-text" class="text-input" value="${escapeHtml(state.watermarkText ?? "CONFIDENTIAL")}" data-input="watermark-text" placeholder="Enter watermark text"></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="field"><label for="watermark-font-size">Font size</label><input id="watermark-font-size" class="text-input" type="number" min="10" max="144" value="${state.watermarkFontSize ?? 48}" data-input="watermark-font-size"></div>
+      <div class="field"><label for="watermark-color">Colour</label><input id="watermark-color" type="color" value="${escapeHtml(color)}" data-input="watermark-color" style="width:100%;height:38px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);cursor:pointer"></div>
+    </div>
+    <div class="field"><label for="watermark-opacity">Opacity <span class="mono">${opacity}%</span></label><input id="watermark-opacity" type="range" min="10" max="100" value="${opacity}" data-input="watermark-opacity"></div>
+    <div class="field"><span class="field-title">Rotation</span>
+      <div class="choice-row">
+        ${[0, 45, -45, 90].map((val) =>
+          `<button class="choice" type="button" data-setting="watermarkRotation:${val}" aria-pressed="${rotation === val}">${val}°</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Position</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="watermarkPosition:center" aria-pressed="${position === "center"}">Center</button>
+        <button class="choice" type="button" data-setting="watermarkPosition:tiled" aria-pressed="${position === "tiled"}">Tiled</button>
+      </div>
+    </div>
+    ${renderPageRangeField({
+      label: "Page range",
+      toolId: "add-watermark",
+      value: state.pageRange ?? "all",
+      pageCount,
+      placeholder: "all or 1-3, 5"
+    })}`;
+}
+
+function headerFooterOptions(state) {
+  const pageCount = state.files.find((f) => !f.status || f.status === "ready")?.pages ?? 1;
+  return `<div class="field"><span class="field-title">Header (left / center / right)</span>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+        <input class="text-input" aria-label="Header left" placeholder="Left" value="${escapeHtml(state.hfHeaderLeft ?? "")}" data-input="hf-header-left">
+        <input class="text-input" aria-label="Header center" placeholder="Center" value="${escapeHtml(state.hfHeaderCenter ?? "")}" data-input="hf-header-center">
+        <input class="text-input" aria-label="Header right" placeholder="Right" value="${escapeHtml(state.hfHeaderRight ?? "")}" data-input="hf-header-right">
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Footer (left / center / right)</span>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+        <input class="text-input" aria-label="Footer left" placeholder="Left" value="${escapeHtml(state.hfFooterLeft ?? "")}" data-input="hf-footer-left">
+        <input class="text-input" aria-label="Footer center" placeholder="Center" value="${escapeHtml(state.hfFooterCenter ?? "")}" data-input="hf-footer-center">
+        <input class="text-input" aria-label="Footer right" placeholder="Right" value="${escapeHtml(state.hfFooterRight ?? "")}" data-input="hf-footer-right">
+      </div>
+      <small class="muted">Tokens: <code>{page}</code>, <code>{pages}</code>, <code>{date}</code></small>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <div class="field"><label for="hf-font-size">Font size</label><input id="hf-font-size" class="text-input" type="number" min="6" max="36" value="${state.hfFontSize ?? 10}" data-input="hf-font-size"></div>
+      <div class="field"><label for="hf-margin">Margin</label><input id="hf-margin" class="text-input" type="number" min="4" max="100" value="${state.hfMargin ?? 28}" data-input="hf-margin"></div>
+    </div>
+    ${renderPageRangeField({
+      label: "Page range",
+      toolId: "header-and-footer",
+      value: state.pageRange ?? "all",
+      pageCount,
+      placeholder: "all or 1-3, 5"
+    })}
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+      <input type="checkbox" data-toggle="skipFirstPage" ${state.skipFirstPage ? "checked" : ""}> Skip first page
+    </label>`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
@@ -201,6 +311,9 @@ export function workflowOptions(state) {
   if (id === "extract-pages") return `<p class="muted">Select the pages to extract into a new PDF.</p>`;
   if (id === "reorder-pages") return `<p class="muted">Select a page thumbnail and use the move buttons to change its order.</p>`;
   if (id === "insert-blank-page") return insertBlankOptions(state);
+  if (id === "page-numbers") return pageNumbersOptions(state);
+  if (id === "add-watermark") return watermarkOptions(state);
+  if (id === "header-and-footer") return headerFooterOptions(state);
   if (id === "compress") {
     return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
   }
@@ -261,6 +374,9 @@ function stepCopy(tool, step) {
     if (tool.id === "extract-pages") return "Choose the PDF you want to extract pages from.";
     if (tool.id === "reorder-pages") return "Choose the PDF whose pages you want to reorder.";
     if (tool.id === "insert-blank-page") return "Choose the PDF where you want to insert blank pages.";
+    if (tool.id === "page-numbers") return "Choose the PDF you want to add page numbers to.";
+    if (tool.id === "add-watermark") return "Choose the PDF you want to add a watermark to.";
+    if (tool.id === "header-and-footer") return "Choose the PDF you want to add headers and footers to.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
@@ -272,13 +388,59 @@ function stepCopy(tool, step) {
   if (tool.id === "extract-pages") return "Select the pages you want to extract.";
   if (tool.id === "reorder-pages") return "Arrange pages in your preferred order.";
   if (tool.id === "insert-blank-page") return "Choose where to insert blank pages, how many, and the page size.";
+  if (tool.id === "page-numbers") return "Choose position, format, and page range.";
+  if (tool.id === "add-watermark") return "Set watermark text, style, and page range.";
+  if (tool.id === "header-and-footer") return "Set header and footer text, tokens, and page range.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
 
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", ...PAGE_TOOLS]);
+const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", ...PAGE_TOOLS, ...STAMP_TOOLS]);
+
+function stampPreview(state, toolId) {
+  if (!STAMP_TOOLS.has(toolId)) return "";
+  let overlay = "";
+  if (toolId === "page-numbers") {
+    const pos = state.numberPosition ?? "bottom-center";
+    const fmt = state.numberFormat ?? "num";
+    const start = Math.max(1, Number(state.numberStart) || 1);
+    const total = state.files[0]?.pages ?? 1;
+    const label = fmt === "page-of" ? `Page ${start} of ${total}` : fmt === "slash" ? `${start} / ${total}` : `${start}`;
+    const [v, h] = pos.split("-");
+    const style = `position:absolute;${v === "top" ? "top:6px;" : "bottom:6px;"}${h === "left" ? "left:8px;" : h === "right" ? "right:8px;" : "left:50%;transform:translateX(-50%);"}font-size:10px;color:#1e293b;font-weight:600;white-space:nowrap;`;
+    overlay = `<span style="${style}">${escapeHtml(label)}</span>`;
+  } else if (toolId === "add-watermark") {
+    const text = state.watermarkText ?? "CONFIDENTIAL";
+    const color = state.watermarkColor ?? "#ff6b3d";
+    const opacity = Math.min(1, Math.max(0.1, (Number(state.watermarkOpacity) || 30) / 100));
+    const rot = Number(state.watermarkRotation ?? 45);
+    const style = `position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(${-rot}deg);font-size:12px;font-weight:700;color:${escapeHtml(color)};opacity:${opacity};white-space:nowrap;pointer-events:none;`;
+    overlay = `<span style="${style}">${escapeHtml(text)}</span>`;
+  } else if (toolId === "header-and-footer") {
+    const total = state.files[0]?.pages ?? 1;
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const expand = (t) => String(t ?? "").replace(/\{page\}/gi, "1").replace(/\{pages\}/gi, String(total)).replace(/\{date\}/gi, dateStr);
+    overlay = `
+      <span style="position:absolute;top:5px;left:6px;font-size:8px;color:#1e293b">${escapeHtml(expand(state.hfHeaderLeft))}</span>
+      <span style="position:absolute;top:5px;left:50%;transform:translateX(-50%);font-size:8px;color:#1e293b">${escapeHtml(expand(state.hfHeaderCenter))}</span>
+      <span style="position:absolute;top:5px;right:6px;font-size:8px;color:#1e293b">${escapeHtml(expand(state.hfHeaderRight))}</span>
+      <span style="position:absolute;bottom:5px;left:6px;font-size:8px;color:#1e293b">${escapeHtml(expand(state.hfFooterLeft))}</span>
+      <span style="position:absolute;bottom:5px;left:50%;transform:translateX(-50%);font-size:8px;color:#1e293b">${escapeHtml(expand(state.hfFooterCenter))}</span>
+      <span style="position:absolute;bottom:5px;right:6px;font-size:8px;color:#1e293b">${escapeHtml(expand(state.hfFooterRight))}</span>
+    `;
+  }
+  return `<div class="panel" style="padding:12px;margin:14px 0;display:flex;align-items:center;gap:14px">
+    <div style="position:relative;width:80px;min-height:104px;background:#fff;border-radius:4px;overflow:hidden;box-shadow:0 2px 8px rgba(0,0,0,.15);flex-shrink:0">
+      <canvas data-picker-thumb="1" width="80" height="104" style="display:block;width:80px;height:auto"></canvas>
+      ${overlay}
+    </div>
+    <div><strong>Page 1 preview</strong><p class="muted" style="margin:4px 0 0;font-size:12px">Preview is approximate.</p></div>
+  </div>`;
+}
 
 function pagePickerForTool(state, toolId) {
+  if (STAMP_TOOLS.has(toolId)) return stampPreview(state, toolId);
   if (!PAGE_TOOLS.has(toolId)) return "";
   if (toolId === "reorder-pages") return renderPagePicker(state, { mode: "reorder" });
   if (toolId === "insert-blank-page") {
@@ -308,16 +470,34 @@ export function isWorkflowActionDisabled(state) {
     return readyFiles[0].pages < 1 || !(state.reorderOrder?.length ?? readyFiles[0].pages);
   }
   if (state.activeTool === "insert-blank-page") return false;
+  if (state.activeTool === "add-watermark" && !String(state.watermarkText ?? "CONFIDENTIAL").trim()) {
+    return true;
+  }
+  if (state.activeTool === "header-and-footer") {
+    const hasAny = [
+      state.hfHeaderLeft, state.hfHeaderCenter, state.hfHeaderRight,
+      state.hfFooterLeft, state.hfFooterCenter, state.hfFooterRight
+    ].some((v) => String(v ?? "").trim().length > 0);
+    if (!hasAny) return true;
+  }
 
   const validation = pageRangeForState(state);
-  return Boolean(validation.error) || validation.pages.length === 0;
+  if (validation.error || validation.pages.length === 0) return true;
+  if ((state.activeTool === "page-numbers" || state.activeTool === "header-and-footer") && state.skipFirstPage) {
+    return validation.pages.filter((p) => p !== 1).length === 0;
+  }
+  return false;
 }
 
 export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || PAGE_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
+    : tool.id === "add-watermark" ? "Add watermark"
+      : tool.id === "header-and-footer" ? "Add header and footer"
+        : realTool ? "Create files" : "Create preview";
   const addLabel = tool.id === "merge" ? "Add PDFs"
     : singlePdf ? "Choose PDF"
       : tool.id === "image-to-pdf" ? "Add images"
@@ -353,7 +533,7 @@ export function toolScreen(state) {
         ${state.toolError ? `<p class="muted" style="color:var(--danger);margin:12px 0 0">${escapeHtml(state.toolError)}</p>` : ""}
         <div class="flow-actions">
           <button class="button button-quiet" type="button" data-action="${step === 1 ? "back-workflow" : "previous-step"}">${step === 1 ? "Cancel" : "Back"}</button>
-          <button class="button button-primary" type="button" data-action="${step === 1 ? "next-step" : "start-processing"}" ${isWorkflowActionDisabled(state) ? "disabled" : ""}>${step === 1 ? "Continue" : (realTool ? "Create files" : "Create preview")}${icon("arrow", "", 17)}</button>
+          <button class="button button-primary" type="button" data-action="${step === 1 ? "next-step" : "start-processing"}" ${isWorkflowActionDisabled(state) ? "disabled" : ""}>${step === 1 ? "Continue" : step2Cta}${icon("arrow", "", 17)}</button>
         </div>
       </div>
       ${state.layout === "desktop" ? `<aside class="panel flow-side">${step === 1
@@ -376,7 +556,10 @@ export function processingScreen(state) {
               : tool.id === "extract-pages" ? "Extracting pages"
                 : tool.id === "reorder-pages" ? "Reordering pages"
                   : tool.id === "insert-blank-page" ? "Inserting blank pages"
-                    : "Preparing your preview";
+                    : tool.id === "page-numbers" ? "Adding page numbers"
+                      : tool.id === "add-watermark" ? "Adding watermark"
+                        : tool.id === "header-and-footer" ? "Adding header and footer"
+                          : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
@@ -418,7 +601,10 @@ export function resultScreen(state) {
       : result.kind === "image-to-pdf" ? "Images were combined into a PDF locally."
         : result.kind === "pdf-to-image" ? "Pages were rendered locally to images."
           : result.kind === "split" ? "The requested pages were saved as new PDFs."
-            : "Your PDF pages were updated locally.";
+            : result.kind === "page-numbers" ? `Added page numbers to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+              : result.kind === "add-watermark" ? `Added watermark to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+                : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+                  : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
   const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
   const scaleNote = real && result.clampedPages?.length
