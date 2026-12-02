@@ -74,20 +74,76 @@ function splitOptions(state) {
       : `<p class="muted">Each page becomes its own PDF. Multiple files are saved together as a ZIP.</p>`}`;
 }
 
+function imageToPdfOptions(state) {
+  const pageSize = state.imagePageSize ?? "fit";
+  const orientation = state.imageOrientation ?? "auto";
+  const margin = state.imageMargin ?? "none";
+  return `<div class="field"><span class="field-title">Page size</span>
+      <div class="choice-row">
+        ${[["fit", "Fit image"], ["a4", "A4"], ["letter", "Letter"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="imagePageSize:${val}" aria-pressed="${pageSize === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Orientation</span>
+      <div class="choice-row">
+        ${[["auto", "Auto"], ["portrait", "Portrait"], ["landscape", "Landscape"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="imageOrientation:${val}" aria-pressed="${orientation === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Margin</span>
+      <div class="choice-row">
+        ${[["none", "None"], ["small", "Small"], ["big", "Big"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="imageMargin:${val}" aria-pressed="${margin === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>`;
+}
+
+function pdfToImageOptions(state) {
+  const format = state.imageFormat ?? "png";
+  const quality = state.quality ?? 85;
+  const scale = String(state.imageScale ?? 2);
+  const rangeMode = state.pdfToImageRangeMode ?? "all";
+  return `<div class="field"><span class="field-title">Format</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="imageFormat:png" aria-pressed="${format === "png"}">PNG</button>
+        <button class="choice" type="button" data-setting="imageFormat:jpeg" aria-pressed="${format === "jpeg"}">JPEG</button>
+      </div>
+    </div>
+    ${format === "jpeg"
+      ? `<div class="field"><label for="quality">JPEG quality <span class="mono">${quality}%</span></label><input id="quality" type="range" min="10" max="100" value="${quality}" data-input="quality"></div>`
+      : ""}
+    <div class="field"><span class="field-title">Resolution</span>
+      <div class="choice-row">
+        ${[["1", "Low 1x"], ["2", "Medium 2x"], ["3", "High 3x"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="imageScale:${val}" aria-pressed="${scale === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Page range</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="pdfToImageRangeMode:all" aria-pressed="${rangeMode === "all"}">All pages</button>
+        <button class="choice" type="button" data-setting="pdfToImageRangeMode:range" aria-pressed="${rangeMode === "range"}">Page range</button>
+      </div>
+    </div>
+    ${rangeMode === "range"
+      ? `<div class="field"><label for="page-range">Pages</label><input id="page-range" class="text-input" value="${escapeHtml(state.pageRange ?? "1-3, 5")}" data-input="page-range" placeholder="all or 1-3, 5"><small class="muted">Single page downloads as an image; multiple pages download as a ZIP.</small></div>`
+      : `<p class="muted">Single-page PDFs download as one image; multi-page PDFs download as a ZIP.</p>`}`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
   if (id === "split") return splitOptions(state);
+  if (id === "image-to-pdf") return imageToPdfOptions(state);
+  if (id === "pdf-to-image") return pdfToImageOptions(state);
   if (id === "compress") {
     return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
   }
   if (["extract-pages", "delete-pages", "rotate-pages"].includes(id)) {
     return `<div class="field"><label for="page-range">Page range</label><input id="page-range" class="text-input" value="${escapeHtml(state.pageRange ?? "1-3")}" data-input="page-range" placeholder="e.g. 1-3, 5"></div>`;
-  }
-  if (["pdf-to-image", "image-to-pdf"].includes(id)) {
-    return `<div class="field"><label for="output-format">Output format</label><select id="output-format" data-change="format"><option>PNG</option><option>JPEG</option></select></div>
-      <div class="field"><label for="quality">Image quality <span class="mono">${state.quality ?? 85}%</span></label><input id="quality" type="range" min="10" max="100" value="${state.quality ?? 85}" data-input="quality"></div>
-      <div class="field"><label for="page-size">Page size</label><select id="page-size"><option>Original</option><option>A4</option><option>Letter</option></select></div>`;
   }
   if (id === "add-watermark" || id === "header-and-footer") {
     return `<div class="field"><label for="watermark-text">Text</label><input id="watermark-text" class="text-input" placeholder="Enter your text"></div><div class="field"><label for="opacity">Opacity</label><input id="opacity" type="range" min="10" max="100" value="50"></div>`;
@@ -106,16 +162,26 @@ export function workflowOptions(state) {
 }
 
 export function fileRows(state) {
+  const isImageTool = state.activeTool === "image-to-pdf";
   return state.files.map((file, index) => {
     const failed = file.status && file.status !== "ready";
     const meta = failed
       ? `${file.size} · ${file.error}`
-      : `${file.size} · ${file.pages} page${file.pages === 1 ? "" : "s"}`;
-    return `<div class="file-row">${icon("file", "muted")}
+      : isImageTool
+        ? `${file.size}${file.format ? ` · ${file.format.toUpperCase()}` : ""}`
+        : `${file.size} · ${file.pages} page${file.pages === 1 ? "" : "s"}`;
+    const leading = isImageTool && file.thumbUrl
+      ? `<img src="${file.thumbUrl}" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--surface-2)">`
+      : icon(isImageTool ? "image" : "file", "muted");
+    const reorderButtons = isImageTool && !failed
+      ? `<button class="icon-button" type="button" data-action="move-file-up:${index}" aria-label="Move up" title="Move up" ${index === 0 ? "disabled" : ""}>${icon("up")}</button>
+         <button class="icon-button" type="button" data-action="move-file-down:${index}" aria-label="Move down" title="Move down" ${index === state.files.length - 1 ? "disabled" : ""}>${icon("down")}</button>`
+      : "";
+    return `<div class="file-row">${leading}
       <span class="file-row-copy"><strong>${escapeHtml(file.name)}</strong><small${failed ? ' style="color:var(--danger)"' : ""}>${escapeHtml(meta)}</small></span>
       ${failed
-        ? `<span class="badge" style="background:rgba(255,107,107,.12);color:var(--danger)">${file.status === "encrypted" ? "Unsupported" : "Skipped"}</span>`
-        : `<span class="muted" aria-label="Drag handle">${icon("drag")}</span>`}
+        ? `<span class="badge" style="background:rgba(255,107,107,.12);color:var(--danger)">${file.status === "encrypted" || file.status === "unsupported" ? "Unsupported" : "Skipped"}</span>`
+        : reorderButtons || `<span class="muted" aria-label="Drag handle">${icon("drag")}</span>`}
       ${renderIconButton(`remove-file:${index}`, "Remove file", "close")}
     </div>`;
   }).join("");
@@ -125,28 +191,52 @@ function stepCopy(tool, step) {
   if (step === 1) {
     if (tool.id === "merge") return "Add two or more PDFs. They are merged in the order shown.";
     if (tool.id === "split") return "Choose the PDF you want to split.";
+    if (tool.id === "image-to-pdf") return "Add JPG, PNG, or WebP images. They are combined in the order shown.";
+    if (tool.id === "pdf-to-image") return "Choose the PDF you want to export as images.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
   if (tool.id === "split") return "Choose a page range or split every page.";
+  if (tool.id === "image-to-pdf") return "Choose page size, orientation, and margins.";
+  if (tool.id === "pdf-to-image") return "Choose image format, resolution, and pages.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
+
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image"]);
 
 export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
-  const realTool = tool.id === "merge" || tool.id === "split";
-  const addLabel = tool.id === "merge" ? "Add PDFs" : tool.id === "split" ? "Choose PDF" : "Add more";
+  const realTool = REAL_TOOLS.has(tool.id);
+  const addLabel = tool.id === "merge" ? "Add PDFs"
+    : tool.id === "split" || tool.id === "pdf-to-image" ? "Choose PDF"
+      : tool.id === "image-to-pdf" ? "Add images"
+        : "Add more";
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image";
+  const emptyTitle = tool.id === "image-to-pdf" ? "No images added yet" : "No PDFs added yet";
+  const emptyCopy = tool.id === "image-to-pdf"
+    ? "Your images are processed locally and never uploaded."
+    : "Your files are processed locally and never uploaded.";
+  const sideStep2Copy = tool.id === "pdf-to-image"
+    ? "Everything runs in your browser with PDF.js."
+    : "Everything runs in your browser with pdf-lib.";
+  const passwordPrompt = state.pdfPasswordRequired ? `<div class="modal-backdrop"><form class="dialog" data-viewer-password-form role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
+    <h2 id="pdf-password-title">Password required</h2>
+    <p>This PDF is protected. Enter its password to open it.</p>
+    <label class="field"><span>Password</span><input name="password" type="password" class="text-input" autocomplete="current-password" autofocus></label>
+    ${state.pdfPasswordError ? `<p style="color:var(--danger);margin:0 0 12px">${escapeHtml(state.pdfPasswordError)}</p>` : ""}
+    <div class="button-row" style="justify-content:flex-end"><button class="button button-quiet" type="button" data-action="cancel-password">Cancel</button><button class="button button-primary" type="submit">Unlock PDF</button></div>
+  </form></div>` : "";
   return `<section class="tool-flow screen-enter">
     <button class="back-link" type="button" data-action="back-workflow">${icon("back")} All tools</button>
     <h1 class="page-heading">${escapeHtml(tool.name)}</h1>${stepper(state)}
     <div class="flow-layout">
       <div class="panel flow-main">
-        <h2 class="flow-title">${step === 1 ? (tool.id === "split" ? "Choose a PDF" : "Add files") : "Options"}</h2>
+        <h2 class="flow-title">${step === 1 ? (singlePdf ? "Choose a PDF" : "Add files") : "Options"}</h2>
         <p class="muted">${stepCopy(tool, step)}</p>
         ${step === 1 ? `<div class="panel" style="padding:0 12px;margin:17px 0">
             ${state.files.length === 0 && realTool
-              ? `<div class="empty-state" style="border:0;padding:24px 10px"><strong>No PDFs added yet</strong><p>Your files are processed locally and never uploaded.</p></div>`
+              ? `<div class="empty-state" style="border:0;padding:24px 10px"><strong>${emptyTitle}</strong><p>${emptyCopy}</p></div>`
               : fileRows(state)}
           </div>
           <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>`
@@ -158,23 +248,26 @@ export function toolScreen(state) {
         </div>
       </div>
       ${state.layout === "desktop" ? `<aside class="panel flow-side">${step === 1
-        ? `<h2 class="flow-title">Step 1</h2><p class="muted">${realTool ? "PDFs are processed locally on this device. Nothing is uploaded." : "Your sample files are only shown in this prototype. Nothing is uploaded."}</p>`
-        : `<h2 class="flow-title">Step 2</h2><p class="muted">${realTool ? "Everything runs in your browser with pdf-lib." : "Options are for preview only. No PDF processing will run."}</p>${workflowOptions(state)}`}</aside>` : ""}
+        ? `<h2 class="flow-title">Step 1</h2><p class="muted">${realTool ? "Files are processed locally on this device. Nothing is uploaded." : "Your sample files are only shown in this prototype. Nothing is uploaded."}</p>`
+        : `<h2 class="flow-title">Step 2</h2><p class="muted">${realTool ? sideStep2Copy : "Options are for preview only. No PDF processing will run."}</p>${workflowOptions(state)}`}</aside>` : ""}
     </div>
+    ${passwordPrompt}
   </section>`;
 }
 
 export function processingScreen(state) {
   const tool = activeTool(state);
-  const real = tool.id === "merge" || tool.id === "split";
-  const title = real
-    ? (tool.id === "merge" ? "Merging your PDFs" : "Splitting your PDF")
-    : "Preparing your preview";
+  const real = REAL_TOOLS.has(tool.id);
+  const title = tool.id === "merge" ? "Merging your PDFs"
+    : tool.id === "split" ? "Splitting your PDF"
+      : tool.id === "image-to-pdf" ? "Creating your PDF"
+        : tool.id === "pdf-to-image" ? "Exporting PDF pages"
+          : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
   return `<section class="result-card panel screen-enter">
-    <span class="drop-icon">${icon(tool.id === "split" ? "split" : tool.id === "merge" ? "merge" : "compress", "", 25)}</span>
+    <span class="drop-icon">${icon(tool.id === "split" ? "split" : tool.id === "merge" ? "merge" : tool.id === "image-to-pdf" || tool.id === "pdf-to-image" ? "image" : "compress", "", 25)}</span>
     <h1 class="page-heading" style="font-size:25px;margin:10px 0">${title}</h1>
     <p class="muted">${copy}</p>
     <div class="processing"><div class="progress-track"><div class="progress-fill" style="width:${state.progress ?? 0}%"></div></div><p class="mono">${state.progress ?? 0}%</p></div>
@@ -187,6 +280,12 @@ function realResultMeta(result) {
   if (result.kind === "merge") {
     return `${result.files} file${result.files === 1 ? "" : "s"} combined · ${pages}`;
   }
+  if (result.kind === "image-to-pdf") {
+    return `${result.convertedCount} image${result.convertedCount === 1 ? "" : "s"} · ${pages}`;
+  }
+  if (result.kind === "pdf-to-image") {
+    return `${result.pageCount} ${result.format} image${result.pageCount === 1 ? "" : "s"}${result.multiFile ? " in ZIP" : ""}`;
+  }
   if (result.multiFile) return `${result.outputs.length} PDFs · ${pages} in total`;
   return `1 PDF · ${pages}`;
 }
@@ -195,33 +294,46 @@ export function resultScreen(state) {
   const result = state.result;
   const real = Boolean(result?.bytes);
   const tool = activeTool(state);
-  const title = real
-    ? (result.kind === "merge" ? "Your merged PDF is ready" : "Your split files are ready")
-    : "Your preview is ready";
+  const title = !real ? "Your preview is ready"
+    : result.kind === "merge" ? "Your merged PDF is ready"
+      : result.kind === "image-to-pdf" ? "Your PDF is ready"
+        : result.kind === "pdf-to-image" ? (result.multiFile ? "Your images are ready" : "Your image is ready")
+          : "Your split files are ready";
+  const subtitle = !real ? "This is a fake success result. No PDF was changed."
+    : result.kind === "merge" ? "Pages were copied in file order."
+      : result.kind === "image-to-pdf" ? "Images were combined into a PDF locally."
+        : result.kind === "pdf-to-image" ? "Pages were rendered locally to images."
+          : "The requested pages were saved as new PDFs.";
   const name = real ? result.name : state.outputName;
   const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
+  const scaleNote = real && result.clampedPages?.length
+    ? `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
+        <strong>Scale adjusted for memory safety</strong>
+        <p class="muted" style="margin:6px 0 0">Page${result.clampedPages.length === 1 ? "" : "s"} ${escapeHtml(result.clampedPages.join(", "))} exceeded 16 million pixels at the requested resolution, so the scale was lowered automatically.</p>
+      </div>`
+    : "";
   const failures = real && result.failures?.length
     ? `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
         <strong>Skipped files</strong>
         <ul class="muted" style="margin:8px 0 0;padding-left:18px">${result.failures.map((failure) => `<li>${escapeHtml(failure.name)} — ${escapeHtml(failure.message)}</li>`).join("")}</ul>
       </div>`
     : "";
-  const outputs = real && result.kind === "split" && result.outputs.length > 1
+  const outputs = real && (result.kind === "split" || result.kind === "pdf-to-image") && result.outputs.length > 1
     ? `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
-        <strong>${result.outputs.length} PDFs inside the ZIP</strong>
+        <strong>${result.outputs.length} ${result.kind === "pdf-to-image" ? "images" : "PDFs"} inside the ZIP</strong>
         <ul class="muted" style="margin:8px 0 0;padding-left:18px">${result.outputs.slice(0, 6).map((output) => `<li>${escapeHtml(output.name)} <span class="mono">· ${formatFileSize(output.size)}</span></li>`).join("")}${result.outputs.length > 6 ? `<li>…and ${result.outputs.length - 6} more</li>` : ""}</ul>
       </div>`
     : "";
   return `<section class="result-card panel screen-enter">
     <span class="result-check">${icon("check", "", 30)}</span>
     <p class="eyebrow">${real ? "Done" : "Demo complete"}</p><h1 class="page-heading" style="font-size:27px;margin:0">${title}</h1>
-    ${stepper(state)}<p class="muted">${real ? (tool.id === "merge" ? "Pages were copied in file order." : "The requested pages were saved as new PDFs.") : "This is a fake success result. No PDF was changed."}</p>
-    <div class="result-file">${icon("file", "tint-orange")}<span class="file-row-copy"><strong>${escapeHtml(name)}</strong><small>${meta}</small></span></div>
-    ${failures}${outputs}
+    ${stepper(state)}<p class="muted">${subtitle}</p>
+    <div class="result-file">${icon(result?.kind === "pdf-to-image" ? "image" : "file", "tint-orange")}<span class="file-row-copy"><strong>${escapeHtml(name)}</strong><small>${meta}</small></span></div>
+    ${scaleNote}${failures}${outputs}
     <div class="result-actions">
       <button class="button button-primary" type="button" data-action="save-result">${icon("file")}Save</button>
       ${real ? "" : `<button class="button button-secondary" type="button" data-action="share-result">${icon("arrow")}Share</button>`}
-      ${real && !result.multiFile ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
+      ${real && !result.multiFile && result.kind !== "pdf-to-image" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
       <button class="button button-quiet" type="button" data-action="do-another">Do another</button>
     </div>
   </section>`;

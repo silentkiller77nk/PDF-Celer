@@ -1,4 +1,4 @@
-function pickFiles(multiple) {
+function pickFiles(multiple, accept = "application/pdf,.pdf") {
   return new Promise((resolve) => {
     if (typeof document === "undefined") {
       resolve(multiple ? [] : null);
@@ -7,7 +7,7 @@ function pickFiles(multiple) {
 
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = "application/pdf,.pdf";
+    input.accept = accept;
     input.multiple = multiple;
     input.style.position = "fixed";
     input.style.left = "-9999px";
@@ -50,12 +50,12 @@ function pickFiles(multiple) {
   });
 }
 
-export function openFile() {
-  return pickFiles(false);
+export function openFile(accept) {
+  return pickFiles(false, accept);
 }
 
-export function pickMultipleFiles() {
-  return pickFiles(true);
+export function pickMultipleFiles(accept) {
+  return pickFiles(true, accept);
 }
 
 const isBinary = (value) => value instanceof Blob
@@ -63,7 +63,10 @@ const isBinary = (value) => value instanceof Blob
   || ArrayBuffer.isView(value);
 
 function mimeForName(name) {
-  return /\.zip$/i.test(name) ? "application/zip" : "application/pdf";
+  if (/\.zip$/i.test(name)) return "application/zip";
+  if (/\.png$/i.test(name)) return "image/png";
+  if (/\.jpe?g$/i.test(name)) return "image/jpeg";
+  return "application/pdf";
 }
 
 export async function saveFile(data, filename = "PDF Celer export.pdf") {

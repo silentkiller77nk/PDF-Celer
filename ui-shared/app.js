@@ -3,7 +3,9 @@ import { getTool } from "./components.js";
 import { capturePhoto, openFile, pickMultipleFiles, saveFile, shareFile } from "../platform/platform.js";
 import { formatFileSize } from "./format.js";
 import { inspectPdfFile } from "./pdf/inspect.js";
+import { imagesToPdf, inspectImageFile } from "./pdf/image-to-pdf.js";
 import { mergePdfs } from "./pdf/merge.js";
+import { openPdfForImages, parsePdfToImageRange, renderPdfPagesToImages } from "./pdf/pdf-to-image.js";
 import { everyPageRanges, parsePageRanges, splitPdf } from "./pdf/split.js";
 import { createZip } from "./pdf/zip.js";
 import { cancelViewerPassword, submitViewerPassword, syncViewer } from "./screens/viewer.js";
@@ -36,11 +38,33 @@ const state = Object.assign(createInitialState(), {
   pdfPasswordError: "",
   pageRange: "1-3",
   splitMode: "range",
+  imagePageSize: "fit",
+  imageOrientation: "auto",
+  imageMargin: "none",
+  imageFormat: "png",
+  imageScale: 2,
+  pdfToImageRangeMode: "all",
+  quality: 85,
   toolError: "",
   toolBusy: false,
   result: null,
-  processingRun: null
+  processingRun: null,
+  processingAbort: null
 });
+
+let pdfToImageSession = null;
+
+function destroyPdfToImageSession() {
+  if (!pdfToImageSession) return;
+  const current = pdfToImageSession;
+  pdfToImageSession = null;
+  current.passwordCallback = null;
+  try {
+    current.loadingTask?.destroy?.().catch(() => {});
+  } catch {
+    // Ignore cleanup errors on already-destroyed tasks.
+  }
+}
 
 const render = () => {
   renderView(state);
@@ -109,6 +133,108 @@ async function addToolFiles(files, { replace = false } = {}) {
     : "No readable PDFs were added";
 }
 
+async function addImageFiles(files) {
+  if (!files.length) return "No image selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  render();
+
+  const entries = [];
+  try {
+    for (const file of files) {
+      const inspection = await inspectImageFile(file);
+      entries.push({
+        name: file.name,
+        size: formatFileSize(file.size),
+        format: inspection.format,
+        thumbUrl: inspection.thumbUrl,
+        file,
+        status: inspection.status,
+        error: inspection.error
+      });
+    }
+  } finally {
+    state.toolBusy = false;
+  }
+
+  state.files = [...state.files, ...entries];
+  const problems = entries.filter((entry) => entry.status !== "ready");
+  if (problems.length) {
+    state.toolError = problems.map((entry) => `${entry.name}: ${entry.error}`).join(" ");
+  }
+  render();
+
+  if (!problems.length) {
+    return entries.length === 1 ? "Image added" : `${entries.length} images added`;
+  }
+  return entries.some((entry) => entry.status === "ready")
+    ? `${problems.length} file${problems.length === 1 ? "" : "s"} skipped`
+    : "No supported images were added";
+}
+
+async function addPdfToImageFile(file) {
+  if (!file) return "No file selected";
+  destroyPdfToImageSession();
+  state.toolBusy = true;
+  state.toolError = "";
+  state.pdfPasswordRequired = false;
+  state.pdfPasswordError = "";
+  const sessionToken = Symbol("pdf-to-image");
+  pdfToImageSession = { token: sessionToken, loadingTask: null, doc: null, passwordCallback: null };
+  render();
+
+  try {
+    const opened = await openPdfForImages(file, {
+      onPassword: (updatePassword, reason, PasswordResponses) => {
+        if (pdfToImageSession?.token !== sessionToken) return;
+        pdfToImageSession.passwordCallback = updatePassword;
+        state.pdfPasswordRequired = true;
+        state.pdfPasswordError = reason === PasswordResponses.INCORRECT_PASSWORD
+          ? "Incorrect password. Please try again."
+          : "";
+        render();
+      }
+    });
+    if (pdfToImageSession?.token !== sessionToken) {
+      opened.loadingTask?.destroy?.().catch(() => {});
+      return "Cancelled";
+    }
+    pdfToImageSession.loadingTask = opened.loadingTask;
+    pdfToImageSession.doc = opened.doc;
+    pdfToImageSession.passwordCallback = null;
+    state.pdfPasswordRequired = false;
+    state.pdfPasswordError = "";
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: opened.doc.numPages,
+      file,
+      status: "ready",
+      error: ""
+    }];
+    return "PDF loaded";
+  } catch (error) {
+    if (pdfToImageSession?.token !== sessionToken) return "Cancelled";
+    destroyPdfToImageSession();
+    state.pdfPasswordRequired = false;
+    state.pdfPasswordError = "";
+    const message = "This file is corrupt or not a PDF.";
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: 0,
+      file,
+      status: "corrupt",
+      error: message
+    }];
+    state.toolError = `${file.name}: ${message}`;
+    return "Could not open PDF";
+  } finally {
+    state.toolBusy = false;
+    render();
+  }
+}
+
 function openPdfFile(file) {
   state.files = [pdfFileRecord(file)];
   state.fileName = file.name;
@@ -125,7 +251,14 @@ function openPdfFile(file) {
 
 function setScreen(screen) {
   if (screen !== "result") state.result = null;
-  if (screen !== "processing") state.processingRun = null;
+  if (screen !== "processing") {
+    state.processingAbort?.abort();
+    state.processingAbort = null;
+    state.processingRun = null;
+  }
+  if (screen !== "tool" && screen !== "processing" && screen !== "result") {
+    destroyPdfToImageSession();
+  }
   state.screen = screen;
   state.dialog = null;
   state.plusMenu = false;
@@ -248,21 +381,117 @@ async function runSplit(runId) {
   render();
 }
 
+async function runImageToPdf(runId, signal) {
+  const entries = state.files;
+  const outcome = await imagesToPdf(entries, {
+    pageSize: state.imagePageSize ?? "fit",
+    orientation: state.imageOrientation ?? "auto",
+    margin: state.imageMargin ?? "none",
+    signal,
+    onProgress: ({ done, total }) => {
+      if (state.processingRun !== runId) return;
+      state.progress = total ? Math.round((done / total) * 100) : 0;
+      render();
+    }
+  });
+  if (state.processingRun !== runId) return;
+
+  const firstName = entries.find((entry) => !entry.status || entry.status === "ready")?.name ?? "Images";
+  const base = firstName.replace(/\.[^.]+$/, "");
+  state.result = {
+    kind: "image-to-pdf",
+    name: `${base} - images.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    convertedCount: outcome.convertedCount,
+    failures: outcome.failures
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+  if (outcome.failures.length) {
+    showToast(`${outcome.failures.length} file${outcome.failures.length === 1 ? "" : "s"} skipped`);
+  }
+}
+
+async function runPdfToImage(runId, signal) {
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  const doc = pdfToImageSession?.doc;
+  if (!entry || !doc) throw new Error("Choose a PDF to export.");
+
+  const rangeMode = state.pdfToImageRangeMode ?? "all";
+  const parsed = parsePdfToImageRange(state.pageRange ?? "all", doc.numPages, rangeMode);
+  if (parsed.error) {
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = parsed.error;
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(parsed.error);
+    return;
+  }
+
+  const outcome = await renderPdfPagesToImages({
+    doc,
+    name: entry.name,
+    pages: parsed.pages,
+    format: state.imageFormat ?? "png",
+    quality: state.quality ?? 85,
+    scale: Number(state.imageScale ?? 2) || 2,
+    signal,
+    onProgress: ({ done, total }) => {
+      if (state.processingRun !== runId) return;
+      state.progress = total ? Math.round((done / total) * 100) : 0;
+      render();
+    }
+  });
+  if (state.processingRun !== runId) return;
+
+  state.result = {
+    kind: "pdf-to-image",
+    ...outcome,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  destroyPdfToImageSession();
+  render();
+}
+
 function startProcessing() {
   const toolId = state.activeTool;
-  if (toolId === "merge" || toolId === "split") {
+  if (toolId === "merge" || toolId === "split" || toolId === "image-to-pdf" || toolId === "pdf-to-image") {
     const runId = Symbol("processing");
+    const controller = new AbortController();
     state.processingRun = runId;
+    state.processingAbort = controller;
     state.screen = "processing";
     state.step = 3;
     state.progress = 0;
     state.toolError = "";
     render();
 
-    const job = toolId === "merge" ? runMerge(runId) : runSplit(runId);
+    const job = toolId === "merge" ? runMerge(runId)
+      : toolId === "split" ? runSplit(runId)
+        : toolId === "image-to-pdf" ? runImageToPdf(runId, controller.signal)
+          : runPdfToImage(runId, controller.signal);
     job.catch((error) => {
-      if (state.processingRun !== runId) return;
+      if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
+      state.processingAbort = null;
       state.progress = 0;
       state.errorMessage = error?.message || "The file could not be processed.";
       setScreen("error");
@@ -288,11 +517,14 @@ function startProcessing() {
 }
 
 function backWorkflow() {
-  if (state.activeTool === "merge" || state.activeTool === "split") {
+  if (state.activeTool === "merge" || state.activeTool === "split" || state.activeTool === "image-to-pdf" || state.activeTool === "pdf-to-image") {
     state.files = [];
     state.toolError = "";
     state.result = null;
+    state.pdfPasswordRequired = false;
+    state.pdfPasswordError = "";
   }
+  destroyPdfToImageSession();
   state.screen = "tools";
   state.step = 1;
 }
@@ -313,12 +545,15 @@ app.addEventListener("click", async (event) => {
     return;
   }
   if (button.dataset.tool) {
+    destroyPdfToImageSession();
+    state.pdfPasswordRequired = false;
+    state.pdfPasswordError = "";
     const next = openTool(state, button.dataset.tool);
     if (next !== state) {
       Object.assign(state, next);
-      if (state.activeTool === "merge" || state.activeTool === "split") {
+      if (state.activeTool === "merge" || state.activeTool === "split" || state.activeTool === "image-to-pdf" || state.activeTool === "pdf-to-image") {
         state.outputName = "";
-        state.pageRange = state.pageRange || "1-3";
+        state.pageRange = state.activeTool === "pdf-to-image" ? "all" : (state.pageRange || "1-3");
       } else {
         state.fileName = state.fileName || "Sample document.pdf";
         state.outputName = `${state.fileName.replace(/\.pdf$/i, "")} - ${getTool(button.dataset.tool).name.toLowerCase()}.pdf`;
@@ -387,8 +622,29 @@ app.addEventListener("click", async (event) => {
   }
   const action = button.dataset.action;
   if (!action) return;
+  if (action.startsWith("move-file-up:")) {
+    const index = Number(action.split(":")[1]);
+    if (index > 0 && index < state.files.length) {
+      const next = [...state.files];
+      [next[index - 1], next[index]] = [next[index], next[index - 1]];
+      state.files = next;
+      render();
+    }
+    return;
+  }
+  if (action.startsWith("move-file-down:")) {
+    const index = Number(action.split(":")[1]);
+    if (index >= 0 && index < state.files.length - 1) {
+      const next = [...state.files];
+      [next[index], next[index + 1]] = [next[index + 1], next[index]];
+      state.files = next;
+      render();
+    }
+    return;
+  }
   if (action.startsWith("remove-file:")) {
     state.files.splice(Number(action.split(":")[1]), 1);
+    if (state.activeTool === "pdf-to-image") destroyPdfToImageSession();
     render();
     return;
   }
@@ -413,6 +669,20 @@ app.addEventListener("click", async (event) => {
           break;
         }
         showToast(await addToolFiles([file], { replace: true }));
+        break;
+      }
+      if (state.activeTool === "image-to-pdf") {
+        const files = await pickMultipleFiles("image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp,.heic,.heif");
+        showToast(await addImageFiles(files));
+        break;
+      }
+      if (state.activeTool === "pdf-to-image") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addPdfToImageFile(file));
         break;
       }
       await runPlatform(openFile, (file) => {
@@ -469,14 +739,19 @@ app.addEventListener("click", async (event) => {
           showToast("Add at least one readable PDF to merge");
           break;
         }
-      } else if (state.activeTool === "split") {
+      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image") {
         const file = state.files[0];
         if (!file) {
-          showToast("Choose a PDF to split");
+          showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF to split");
           break;
         }
         if (file.status && file.status !== "ready") {
           showToast(file.error || "Choose a readable PDF");
+          break;
+        }
+      } else if (state.activeTool === "image-to-pdf") {
+        if (!state.files.some((file) => !file.status || file.status === "ready")) {
+          showToast("Add at least one supported image (JPG, PNG, or WebP)");
           break;
         }
       } else if (!state.files.length) {
@@ -495,6 +770,8 @@ app.addEventListener("click", async (event) => {
       break;
     case "cancel-processing":
       window.clearInterval(startProcessing.timer);
+      state.processingAbort?.abort();
+      state.processingAbort = null;
       state.processingRun = null;
       state.progress = 0;
       state.screen = "tool";
@@ -534,9 +811,20 @@ app.addEventListener("click", async (event) => {
       setScreen("editor");
       break;
     case "cancel-password":
-      cancelViewerPassword(state, { render });
+      if (state.screen === "tool" && state.activeTool === "pdf-to-image") {
+        destroyPdfToImageSession();
+        state.pdfPasswordRequired = false;
+        state.pdfPasswordError = "";
+        state.toolBusy = false;
+        render();
+      } else {
+        cancelViewerPassword(state, { render });
+      }
       break;
     case "do-another":
+      destroyPdfToImageSession();
+      state.pdfPasswordRequired = false;
+      state.pdfPasswordError = "";
       Object.assign(state, openTool(state, state.activeTool));
       render();
       break;
@@ -709,6 +997,15 @@ app.addEventListener("submit", (event) => {
   if (!form) return;
   event.preventDefault();
   const password = form.querySelector('input[name="password"]')?.value ?? "";
+  if (state.screen === "tool" && state.activeTool === "pdf-to-image") {
+    const callback = pdfToImageSession?.passwordCallback;
+    if (!callback) return;
+    pdfToImageSession.passwordCallback = null;
+    state.pdfPasswordError = "";
+    render();
+    callback(password);
+    return;
+  }
   submitViewerPassword(state, password, { render });
 });
 

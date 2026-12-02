@@ -9,6 +9,7 @@ const paths = {
   search: '<circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
+  up: '<path d="m7 14 5-5 5 5"/>',
   down: '<path d="m7 10 5 5 5-5"/>',
   more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
   merge: '<rect x="3.5" y="4" width="7" height="7" rx="1.5"/><rect x="13.5" y="13" width="7" height="7" rx="1.5"/><path d="M10.5 7.5h2a3 3 0 0 1 3 3v2.5"/>',

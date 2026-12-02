@@ -1,9 +1,6 @@
-import * as pdfjsLib from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { icon } from "../icons.js";
 import { escapeHtml, renderIconButton } from "../components.js";
-
-pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
+import { loadPdfJs } from "../pdf/pdfjs.js";
 
 const CORRUPT_MESSAGE = "This file could not be opened. It may be corrupt or not a PDF.";
 const RENDER_ERROR_MESSAGE = "This page could not be rendered.";
@@ -332,6 +329,9 @@ async function loadFile(state, file, actions) {
       if (generation !== session.generation) return;
       throw new Error("The selected file could not be read.");
     }
+    if (generation !== session.generation) return;
+
+    const pdfjsLib = await loadPdfJs();
     if (generation !== session.generation) return;
 
     const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(data) });

@@ -27,7 +27,10 @@ export function createInitialState() {
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
   if (!tool || tool.status === "soon") return state;
-  const usesRealFiles = toolId === "merge" || toolId === "split";
+  const usesRealFiles = toolId === "merge"
+    || toolId === "split"
+    || toolId === "image-to-pdf"
+    || toolId === "pdf-to-image";
   return {
     ...state,
     screen: "tool",
