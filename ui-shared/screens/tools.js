@@ -4,6 +4,7 @@ import { icon } from "../icons.js";
 import { formatFileSize } from "../format.js";
 import { activeTool, escapeHtml, renderIconButton, toolIcon } from "../components.js";
 import { renderPagePicker } from "../components/page-picker.js";
+import { pageRangeForState, renderPageRangeField } from "../components/page-range.js";
 
 const filters = [
   ["all", "All"], ["organize", "Organize"], ["convert", "Convert"],
@@ -58,12 +59,13 @@ function mergeOptions(state) {
     ${ready.length
       ? `<ol class="muted" style="margin:0;padding-left:19px;line-height:1.9">${ready.map((file) => `<li>${escapeHtml(file.name)} <span class="mono">(${file.pages} page${file.pages === 1 ? "" : "s"})</span></li>`).join("")}</ol>`
       : `<p class="muted" style="margin:0">No readable PDFs added yet.</p>`}
-    <small class="muted">Pages are combined in this order. File order cannot be changed in v1.</small>
+    <small class="muted">Pages are combined in this confirmed order.</small>
   </div>`;
 }
 
 function splitOptions(state) {
   const mode = state.splitMode ?? "range";
+  const pageCount = state.files.find((file) => !file.status || file.status === "ready")?.pages ?? 0;
   return `<div class="field"><span class="field-title">Split into</span>
       <div class="choice-row">
         <button class="choice" type="button" data-setting="splitMode:range" aria-pressed="${mode === "range"}">Page ranges</button>
@@ -71,7 +73,14 @@ function splitOptions(state) {
       </div>
     </div>
     ${mode === "range"
-      ? `<div class="field"><label for="page-range">Page range</label><input id="page-range" class="text-input" value="${escapeHtml(state.pageRange ?? "1-3")}" data-input="page-range" placeholder="e.g. 1-3, 5, 7-9"><small class="muted">Each comma-separated range becomes its own PDF.</small></div>`
+      ? renderPageRangeField({
+          label: "Page range",
+          toolId: "split",
+          value: state.pageRange ?? "1-3",
+          pageCount,
+          placeholder: "e.g. 1-3, 5, 7-9",
+          note: "Each comma-separated range becomes its own PDF."
+        })
       : `<p class="muted">Each page becomes its own PDF. Multiple files are saved together as a ZIP.</p>`}`;
 }
 
@@ -79,6 +88,7 @@ function imageToPdfOptions(state) {
   const pageSize = state.imagePageSize ?? "fit";
   const orientation = state.imageOrientation ?? "auto";
   const margin = state.imageMargin ?? "none";
+  const fitImage = pageSize === "fit";
   return `<div class="field"><span class="field-title">Page size</span>
       <div class="choice-row">
         ${[["fit", "Fit image"], ["a4", "A4"], ["letter", "Letter"]].map(([val, label]) =>
@@ -89,9 +99,10 @@ function imageToPdfOptions(state) {
     <div class="field"><span class="field-title">Orientation</span>
       <div class="choice-row">
         ${[["auto", "Auto"], ["portrait", "Portrait"], ["landscape", "Landscape"]].map(([val, label]) =>
-          `<button class="choice" type="button" data-setting="imageOrientation:${val}" aria-pressed="${orientation === val}">${label}</button>`
+          `<button class="choice" type="button" data-setting="imageOrientation:${val}" aria-pressed="${orientation === val}" ${fitImage ? "disabled" : ""}>${label}</button>`
         ).join("")}
       </div>
+      ${fitImage ? `<small class="muted">Orientation applies to A4 and Letter.</small>` : ""}
     </div>
     <div class="field"><span class="field-title">Margin</span>
       <div class="choice-row">
@@ -107,6 +118,7 @@ function pdfToImageOptions(state) {
   const quality = state.quality ?? 85;
   const scale = String(state.imageScale ?? 2);
   const rangeMode = state.pdfToImageRangeMode ?? "all";
+  const pageCount = state.files.find((file) => !file.status || file.status === "ready")?.pages ?? 0;
   return `<div class="field"><span class="field-title">Format</span>
       <div class="choice-row">
         <button class="choice" type="button" data-setting="imageFormat:png" aria-pressed="${format === "png"}">PNG</button>
@@ -130,7 +142,15 @@ function pdfToImageOptions(state) {
       </div>
     </div>
     ${rangeMode === "range"
-      ? `<div class="field"><label for="page-range">Pages</label><input id="page-range" class="text-input" value="${escapeHtml(state.pageRange ?? "1-3, 5")}" data-input="page-range" placeholder="all or 1-3, 5"><small class="muted">Single page downloads as an image; multiple pages download as a ZIP.</small></div>`
+      ? renderPageRangeField({
+          label: "Pages",
+          toolId: "pdf-to-image",
+          value: state.pageRange ?? "1-3, 5",
+          pageCount,
+          mode: rangeMode,
+          placeholder: "all or 1-3, 5",
+          note: "Single page downloads as an image; multiple pages download as a ZIP."
+        })
       : `<p class="muted">Single-page PDFs download as one image; multi-page PDFs download as a ZIP.</p>`}`;
 }
 
@@ -205,6 +225,7 @@ export function workflowOptions(state) {
 
 export function fileRows(state) {
   const isImageTool = state.activeTool === "image-to-pdf";
+  const isMergeTool = state.activeTool === "merge";
   return state.files.map((file, index) => {
     const failed = file.status && file.status !== "ready";
     const meta = failed
@@ -215,7 +236,7 @@ export function fileRows(state) {
     const leading = isImageTool && file.thumbUrl
       ? `<img src="${file.thumbUrl}" alt="" style="width:40px;height:40px;object-fit:cover;border-radius:6px;flex-shrink:0;background:var(--surface-2)">`
       : icon(isImageTool ? "image" : "file", "muted");
-    const reorderButtons = isImageTool && !failed
+    const reorderButtons = (isImageTool || isMergeTool) && !failed
       ? `<button class="icon-button" type="button" data-action="move-file-up:${index}" aria-label="Move up" title="Move up" ${index === 0 ? "disabled" : ""}>${icon("up")}</button>
          <button class="icon-button" type="button" data-action="move-file-down:${index}" aria-label="Move down" title="Move down" ${index === state.files.length - 1 ? "disabled" : ""}>${icon("down")}</button>`
       : "";
@@ -223,7 +244,7 @@ export function fileRows(state) {
       <span class="file-row-copy"><strong>${escapeHtml(file.name)}</strong><small${failed ? ' style="color:var(--danger)"' : ""}>${escapeHtml(meta)}</small></span>
       ${failed
         ? `<span class="badge" style="background:rgba(255,107,107,.12);color:var(--danger)">${file.status === "encrypted" || file.status === "unsupported" ? "Unsupported" : "Skipped"}</span>`
-        : reorderButtons || `<span class="muted" aria-label="Drag handle">${icon("drag")}</span>`}
+        : reorderButtons}
       ${renderIconButton(`remove-file:${index}`, "Remove file", "close")}
     </div>`;
   }).join("");
@@ -268,6 +289,30 @@ function pagePickerForTool(state, toolId) {
   return renderPagePicker(state, { mode: "multi" });
 }
 
+export function isWorkflowActionDisabled(state) {
+  if (state.toolBusy) return true;
+  const files = state.files ?? [];
+  const readyFiles = files.filter((file) => !file.status || file.status === "ready");
+  if (state.step === 1) {
+    if (state.activeTool === "merge") return readyFiles.length < 2;
+    return readyFiles.length === 0;
+  }
+  if (!readyFiles.length) return true;
+
+  if (state.activeTool === "merge") return readyFiles.length < 2;
+  if (state.activeTool === "image-to-pdf") return readyFiles.length === 0;
+  if (state.activeTool === "split" && (state.splitMode ?? "range") === "every") {
+    return readyFiles[0].pages < 1;
+  }
+  if (state.activeTool === "reorder-pages") {
+    return readyFiles[0].pages < 1 || !(state.reorderOrder?.length ?? readyFiles[0].pages);
+  }
+  if (state.activeTool === "insert-blank-page") return false;
+
+  const validation = pageRangeForState(state);
+  return Boolean(validation.error) || validation.pages.length === 0;
+}
+
 export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
@@ -308,7 +353,7 @@ export function toolScreen(state) {
         ${state.toolError ? `<p class="muted" style="color:var(--danger);margin:12px 0 0">${escapeHtml(state.toolError)}</p>` : ""}
         <div class="flow-actions">
           <button class="button button-quiet" type="button" data-action="${step === 1 ? "back-workflow" : "previous-step"}">${step === 1 ? "Cancel" : "Back"}</button>
-          <button class="button button-primary" type="button" data-action="${step === 1 ? "next-step" : "start-processing"}">${step === 1 ? "Continue" : (realTool ? "Create files" : "Create preview")}${icon("arrow", "", 17)}</button>
+          <button class="button button-primary" type="button" data-action="${step === 1 ? "next-step" : "start-processing"}" ${isWorkflowActionDisabled(state) ? "disabled" : ""}>${step === 1 ? "Continue" : (realTool ? "Create files" : "Create preview")}${icon("arrow", "", 17)}</button>
         </div>
       </div>
       ${state.layout === "desktop" ? `<aside class="panel flow-side">${step === 1

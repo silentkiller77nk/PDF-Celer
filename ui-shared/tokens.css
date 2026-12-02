@@ -114,9 +114,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .button-secondary { border: 1px solid var(--border); background: var(--surface); }
 .button-quiet { background: transparent; color: var(--muted); }
 .button-danger { color: var(--danger); background: rgba(255, 92, 108, .1); }
-.button:disabled { opacity: .48; cursor: not-allowed; }
+.button:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.button:disabled:hover { transform: none; }
 .icon-button { min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; padding: 0; border-radius: 12px; background: transparent; color: var(--muted); }
 .icon-button:hover, .quiet-button:hover { background: var(--surface-raised); color: var(--text); }
+.icon-button:disabled { opacity: .45; cursor: not-allowed; }
+.icon-button:disabled:hover { background: transparent; color: var(--muted); }
 .page-heading { margin: 3px 0 24px; font: 700 clamp(25px, 3.1vw, 36px)/1.2 var(--font-heading); letter-spacing: -.055em; }
 .eyebrow { color: var(--muted); font-size: 12px; letter-spacing: .03em; margin: 0 0 9px; }
 .section-title { margin: 0; font: 600 16px var(--font-heading); letter-spacing: -.025em; }
@@ -188,9 +191,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .field { display: grid; gap: 8px; margin: 17px 0; }
 .field label, .field-title { color: var(--muted); font-size: 12px; }
 .field input, .field select, .text-input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); color: var(--text); }
+.field input.input-invalid { border-color: var(--danger); }
+.range-error { color: var(--danger); }
+.range-selection-count { color: var(--muted); }
 .choice-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .choice { min-height: 40px; padding: 0 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.choice:disabled { opacity: .45; cursor: not-allowed; }
 .choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.choice:disabled[aria-pressed="true"] { color: var(--muted); }
 .flow-actions { display: flex; justify-content: space-between; gap: 10px; margin-top: 22px; }
 .processing { margin: 24px 0; }
 .progress-track { height: 8px; overflow: hidden; border-radius: 99px; background: var(--border); }
@@ -210,6 +218,11 @@ button:focus-visible, input:focus-visible, select:focus-visible, [tabindex]:focu
 .thumb-rail { display: grid; align-content: start; gap: 9px; padding: 12px; }
 .thumb-rail-item { display: grid; place-items: center; height: 106px; border: 1px solid var(--border); border-radius: 9px; color: var(--muted); background: var(--surface-raised); cursor: pointer; }
 .thumb-rail-item[aria-current="page"] { border-color: var(--accent); }
+.reorder-thumb { cursor: grab; }
+.reorder-thumb:active { cursor: grabbing; }
+.reorder-thumb.reorder-drop-target { outline: 2px solid var(--accent); outline-offset: 2px; }
+.reorder-caption { display: flex; align-items: center; gap: 5px; }
+.reorder-origin { padding: 2px 5px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 10px var(--font-mono); }
 .desk { display: grid; place-items: center; min-height: 510px; padding: 28px; border-radius: var(--radius-card); background: #d7d4ce; }
 .document-page { width: min(390px, 100%); min-height: 490px; padding: 50px 42px; background: #fff; color: #30343b; box-shadow: 0 14px 40px rgba(0,0,0,.2); }
 .doc-title { margin: 0 0 30px; font: 600 20px var(--font-heading); }

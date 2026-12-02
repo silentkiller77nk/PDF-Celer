@@ -18,6 +18,7 @@ import { openPdfForImages, parsePdfToImageRange, renderPdfPagesToImages } from "
 import { everyPageRanges, parsePageRanges, splitPdf } from "./pdf/split.js";
 import { createZip } from "./pdf/zip.js";
 import { destroyPagePickerSession, syncPagePicker } from "./components/page-picker.js";
+import { validatePageRange } from "./components/page-range.js";
 import { cancelViewerPassword, submitViewerPassword, syncViewer } from "./screens/viewer.js";
 import { storage } from "./storage.js";
 import { render as renderView } from "./router/render.js";
@@ -912,6 +913,8 @@ app.addEventListener("click", async (event) => {
         showToast("Add at least one sample file to continue");
         break;
       }
+      window.clearTimeout(showToast.timeout);
+      state.toast = "";
       Object.assign(state, advanceWorkflow(state));
       render();
       break;
@@ -1137,8 +1140,8 @@ app.addEventListener("click", async (event) => {
       render();
       break;
     case "picker-move-start":
-    case "picker-move-up":
-    case "picker-move-down":
+    case "picker-move-earlier":
+    case "picker-move-later":
     case "picker-move-end": {
       const entry = state.files.find((f) => !f.status || f.status === "ready");
       const count = entry?.pages ?? 0;
@@ -1151,9 +1154,9 @@ app.addEventListener("click", async (event) => {
       if (index < 0) break;
       if (action === "picker-move-start" && index > 0) {
         order.splice(0, 0, order.splice(index, 1)[0]);
-      } else if (action === "picker-move-up" && index > 0) {
+      } else if (action === "picker-move-earlier" && index > 0) {
         [order[index - 1], order[index]] = [order[index], order[index - 1]];
-      } else if (action === "picker-move-down" && index < order.length - 1) {
+      } else if (action === "picker-move-later" && index < order.length - 1) {
         [order[index + 1], order[index]] = [order[index], order[index + 1]];
       } else if (action === "picker-move-end" && index < order.length - 1) {
         order.push(order.splice(index, 1)[0]);
@@ -1175,30 +1178,25 @@ app.addEventListener("input", (event) => {
     const replacement = app.querySelector(`[data-input="${field.dataset.input}"]`);
     replacement?.focus();
     replacement?.setSelectionRange(cursor, cursor);
-  } else if (field.dataset.input === "page-range") {
-    state.pageRange = field.value;
-  } else if (field.dataset.input === "picker-range") {
+  } else if (field.dataset.input === "page-range" || field.dataset.input === "picker-range") {
     state.pageRange = field.value;
     const entry = state.files.find((f) => !f.status || f.status === "ready");
-    if (entry?.pages) {
-      if (!field.value.trim()) {
-        state.pickerSelected = [];
-        state.toolError = "";
-      } else {
-        const parsed = parsePageSelection(field.value, entry.pages);
-        if (parsed.error) {
-          state.toolError = parsed.error;
-        } else {
-          state.pickerSelected = parsed.pages;
-          state.toolError = "";
-        }
-      }
-      const cursor = field.selectionStart;
-      render();
-      const replacement = app.querySelector('[data-input="picker-range"]');
-      replacement?.focus();
-      replacement?.setSelectionRange(cursor, cursor);
+    const parsed = validatePageRange(
+      state.activeTool,
+      field.value,
+      entry?.pages ?? 0,
+      state.activeTool === "pdf-to-image" ? state.pdfToImageRangeMode ?? "all" : "range"
+    );
+    if (["rotate-pages", "delete-pages", "extract-pages"].includes(state.activeTool)) {
+      state.pickerSelected = parsed.error ? [] : parsed.pages;
     }
+    state.toolError = "";
+    const cursor = field.selectionStart;
+    const inputType = field.dataset.input;
+    render();
+    const replacement = app.querySelector(`[data-input="${inputType}"]`);
+    replacement?.focus();
+    replacement?.setSelectionRange(cursor, cursor);
   } else if (field.dataset.input === "blank-before") {
     state.blankBefore = Math.max(1, Number(field.value) || 1);
     state.pickerActivePage = state.blankBefore;
@@ -1255,12 +1253,24 @@ app.addEventListener("dragstart", (event) => {
   if (reorderCard) state.dragReorderPage = Number(reorderCard.dataset.reorderPage);
 });
 app.addEventListener("dragover", (event) => {
-  if (event.target.closest("[data-page-id]") || event.target.closest("[data-reorder-page]")) {
+  const reorderTarget = event.target.closest("[data-reorder-page]");
+  if (reorderTarget) {
     event.preventDefault();
+    app.querySelectorAll(".reorder-drop-target").forEach((item) => item.classList.remove("reorder-drop-target"));
+    reorderTarget.classList.add("reorder-drop-target");
+  } else if (event.target.closest("[data-page-id]")) {
+    event.preventDefault();
+  }
+});
+app.addEventListener("dragleave", (event) => {
+  const reorderTarget = event.target.closest("[data-reorder-page]");
+  if (reorderTarget && !reorderTarget.contains(event.relatedTarget)) {
+    reorderTarget.classList.remove("reorder-drop-target");
   }
 });
 app.addEventListener("drop", (event) => {
   const reorderTarget = event.target.closest("[data-reorder-page]");
+  app.querySelectorAll(".reorder-drop-target").forEach((item) => item.classList.remove("reorder-drop-target"));
   if (reorderTarget && state.dragReorderPage) {
     event.preventDefault();
     const entry = state.files.find((f) => !f.status || f.status === "ready");
@@ -1290,6 +1300,10 @@ app.addEventListener("drop", (event) => {
   }
   state.dragPage = null;
   render();
+});
+app.addEventListener("dragend", () => {
+  state.dragReorderPage = null;
+  app.querySelectorAll(".reorder-drop-target").forEach((item) => item.classList.remove("reorder-drop-target"));
 });
 
 document.addEventListener("keydown", (event) => {

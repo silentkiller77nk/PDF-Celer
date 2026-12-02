@@ -1,5 +1,5 @@
-import { escapeHtml } from "../components.js";
 import { loadPdfJs } from "../pdf/pdfjs.js";
+import { renderPageRangeField, validatePageRange } from "./page-range.js";
 
 const THUMB_MAX_WIDTH = 80;
 const THUMB_MAX_SCALE = 0.35;
@@ -244,26 +244,34 @@ export function renderPagePicker(state, { mode = "multi" } = {}) {
       : Array.from({ length: pageCount }, (_, i) => i + 1))
     : Array.from({ length: pageCount }, (_, i) => i + 1);
 
-  const selectedSet = new Set(state.pickerSelected ?? []);
+  const validation = mode === "multi"
+    ? validatePageRange(state.activeTool, state.pageRange ?? "", pageCount)
+    : null;
+  const rangeInvalid = Boolean(validation?.error && String(state.pageRange ?? "").trim());
+  const selectedSet = new Set(rangeInvalid ? [] : state.pickerSelected ?? []);
   const activePage = state.pickerActivePage ?? order[0] ?? 1;
+  const activePosition = order.indexOf(activePage);
 
   const controls = mode === "multi"
     ? `<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px">
         <button class="button button-secondary" type="button" data-action="picker-select-all" style="padding:6px 12px;font-size:13px">Select all</button>
         <button class="button button-quiet" type="button" data-action="picker-clear" style="padding:6px 12px;font-size:13px">Clear</button>
-        <span class="muted" style="margin-left:auto;font-size:13px">${selectedSet.size} of ${pageCount} selected</span>
+      <span class="muted" style="margin-left:auto;font-size:13px">${rangeInvalid ? "0 selected" : `${selectedSet.size} of ${pageCount} selected`}</span>
       </div>
-      <div class="field" style="margin-bottom:12px">
-        <label for="picker-range">Page range</label>
-        <input id="picker-range" class="text-input" value="${escapeHtml(state.pageRange ?? "")}" data-input="picker-range" placeholder="e.g. 1-3, 5">
-      </div>`
+    ${renderPageRangeField({
+      id: "picker-range",
+      label: "Page range",
+      toolId: state.activeTool,
+      value: state.pageRange ?? "",
+      pageCount
+    })}`
     : mode === "reorder"
       ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px">
-          <button class="button button-secondary" type="button" data-action="picker-move-start" style="padding:6px 10px;font-size:12px">Move to start</button>
-          <button class="button button-secondary" type="button" data-action="picker-move-up" style="padding:6px 10px;font-size:12px">Move up</button>
-          <button class="button button-secondary" type="button" data-action="picker-move-down" style="padding:6px 10px;font-size:12px">Move down</button>
-          <button class="button button-secondary" type="button" data-action="picker-move-end" style="padding:6px 10px;font-size:12px">Move to end</button>
-          <span class="muted" style="margin-left:auto;font-size:12px">Page ${activePage} selected · ${pageCount} pages</span>
+        <button class="button button-secondary" type="button" data-action="picker-move-start" ${activePosition <= 0 ? "disabled" : ""} style="padding:6px 10px;font-size:12px">Move to start</button>
+        <button class="button button-secondary" type="button" data-action="picker-move-earlier" ${activePosition <= 0 ? "disabled" : ""} style="padding:6px 10px;font-size:12px">Move earlier</button>
+        <button class="button button-secondary" type="button" data-action="picker-move-later" ${activePosition >= order.length - 1 ? "disabled" : ""} style="padding:6px 10px;font-size:12px">Move later</button>
+        <button class="button button-secondary" type="button" data-action="picker-move-end" ${activePosition >= order.length - 1 ? "disabled" : ""} style="padding:6px 10px;font-size:12px">Move to end</button>
+        <span class="muted" style="margin-left:auto;font-size:12px">Position #${activePosition + 1} (was page ${activePage}) selected · ${pageCount} pages</span>
         </div>`
       : `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
           <span class="muted" style="font-size:13px">Click a page to insert before it</span>
@@ -274,12 +282,12 @@ export function renderPagePicker(state, { mode = "multi" } = {}) {
     const isSelected = mode === "multi"
       ? selectedSet.has(pageNumber)
       : pageNumber === activePage;
-    const label = mode === "reorder" && pageNumber !== idx + 1
-      ? `#${idx + 1} (p.${pageNumber})`
-      : `${pageNumber}`;
-    return `<button type="button" class="thumb-rail-item" data-picker-page="${pageNumber}" ${mode === "reorder" ? `draggable="true" data-reorder-page="${pageNumber}"` : ""} aria-pressed="${isSelected}" style="height:auto;padding:8px;gap:5px;align-items:center;border-radius:10px;border:2px solid ${isSelected ? "var(--accent)" : "transparent"};background:${isSelected ? "rgba(255,107,61,.08)" : "var(--surface-2)"}">
+    const caption = mode === "reorder"
+      ? `<span class="reorder-caption"><span class="mono">#${idx + 1}</span>${pageNumber !== idx + 1 ? `<span class="reorder-origin">was ${pageNumber}</span>` : ""}</span>`
+      : `<small class="mono" style="font-size:11px">${pageNumber}</small>`;
+    return `<button type="button" class="thumb-rail-item${mode === "reorder" ? " reorder-thumb" : ""}" data-picker-page="${pageNumber}" ${mode === "reorder" ? `draggable="true" data-reorder-page="${pageNumber}"` : ""} aria-pressed="${isSelected}" style="height:auto;padding:8px;gap:5px;align-items:center;border-radius:10px;border:2px solid ${isSelected ? "var(--accent)" : "transparent"};background:${isSelected ? "rgba(255,107,61,.08)" : "var(--surface-2)"}">
       <canvas data-picker-thumb="${pageNumber}" width="80" height="104" style="display:block;width:80px;height:auto;background:#fff;border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,.12)"></canvas>
-      <small class="mono" style="font-size:11px">${label}</small>
+      ${caption}
     </button>`;
   }).join("");
 
