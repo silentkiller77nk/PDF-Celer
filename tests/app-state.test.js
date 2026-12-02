@@ -21,13 +21,12 @@ test("the tool catalog contains every specified tool and marks v1 exclusions as 
   ];
 
   assert.deepEqual(tools.map((tool) => tool.name), expectedNames);
-  const expectedSoon = [
-    "Crop Pages", "Resize Pages", "PDF to Word", "PDF to Excel", "PDF to PPT",
-    "Word to PDF", "Excel to PDF", "Stamps", "Comments", "Protect with Password",
-    "Make Searchable (OCR)", "Read Aloud", "Presentation Mode"
+  const expectedReady = [
+    "Merge", "Split", "Rotate Pages", "Reorder Pages", "Delete Pages",
+    "Extract Pages", "Insert Blank Page", "PDF to Image", "Image to PDF"
   ];
-  assert.deepEqual(tools.filter((tool) => tool.status === "soon").map((tool) => tool.name), expectedSoon);
-  assert.equal(tools.find((tool) => tool.name === "Compress").status, "ready");
+  assert.deepEqual(tools.filter((tool) => tool.status !== "soon").map((tool) => tool.name), expectedReady);
+  assert.equal(tools.find((tool) => tool.name === "Compress").status, "soon");
   assert.ok(tools.every((tool) => ["ready", "basic", "soon"].includes(tool.status)));
 });
 

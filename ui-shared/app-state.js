@@ -24,13 +24,22 @@ export function createInitialState() {
   };
 }
 
+const PAGE_TOOLS = new Set([
+  "rotate-pages",
+  "delete-pages",
+  "extract-pages",
+  "reorder-pages",
+  "insert-blank-page"
+]);
+
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
   if (!tool || tool.status === "soon") return state;
   const usesRealFiles = toolId === "merge"
     || toolId === "split"
     || toolId === "image-to-pdf"
-    || toolId === "pdf-to-image";
+    || toolId === "pdf-to-image"
+    || PAGE_TOOLS.has(toolId);
   return {
     ...state,
     screen: "tool",
@@ -38,6 +47,14 @@ export function openTool(state, toolId) {
     step: 1,
     result: null,
     toolError: "",
+    ...(PAGE_TOOLS.has(toolId)
+      ? {
+          pickerSelected: [],
+          pickerActivePage: 1,
+          reorderOrder: null,
+          pageRange: ""
+        }
+      : {}),
     ...(usesRealFiles ? { files: [] } : {})
   };
 }

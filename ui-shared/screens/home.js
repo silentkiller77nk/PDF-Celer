@@ -1,12 +1,12 @@
 import { icon } from "../icons.js";
 import { escapeHtml, getTool, renderIconButton, toolIcon } from "../components.js";
 
-const quickActions = ["merge", "split", "compress", "image-to-pdf", "fill-form", "pdf-to-image"];
+const quickActions = ["merge", "split", "rotate-pages", "image-to-pdf", "extract-pages", "pdf-to-image"];
 
 export function homeScreen(state) {
   const quick = quickActions.map((id) => {
     const tool = getTool(id);
-    return `<button type="button" class="quick-tile" data-tool="${tool.id}">${toolIcon(tool, 18)}<span>${tool.name}</span></button>`;
+    return `<button type="button" class="quick-tile" data-tool="${tool.id}" ${tool.status === "soon" ? "disabled" : ""}>${toolIcon(tool, 18)}<span>${tool.name}</span></button>`;
   }).join("");
   return `<section class="screen-enter">
     <p class="eyebrow">Good to see you</p>

@@ -5,9 +5,19 @@ import { formatFileSize } from "./format.js";
 import { inspectPdfFile } from "./pdf/inspect.js";
 import { imagesToPdf, inspectImageFile } from "./pdf/image-to-pdf.js";
 import { mergePdfs } from "./pdf/merge.js";
+import {
+  deletePdfPages,
+  extractPdfPages,
+  formatPageSelection,
+  insertBlankPdfPages,
+  parsePageSelection,
+  reorderPdfPages,
+  rotatePdfPages
+} from "./pdf/page-tools.js";
 import { openPdfForImages, parsePdfToImageRange, renderPdfPagesToImages } from "./pdf/pdf-to-image.js";
 import { everyPageRanges, parsePageRanges, splitPdf } from "./pdf/split.js";
 import { createZip } from "./pdf/zip.js";
+import { destroyPagePickerSession, syncPagePicker } from "./components/page-picker.js";
 import { cancelViewerPassword, submitViewerPassword, syncViewer } from "./screens/viewer.js";
 import { storage } from "./storage.js";
 import { render as renderView } from "./router/render.js";
@@ -45,6 +55,14 @@ const state = Object.assign(createInitialState(), {
   imageScale: 2,
   pdfToImageRangeMode: "all",
   quality: 85,
+  rotateAngle: 90,
+  blankPosition: "end",
+  blankBefore: 1,
+  blankCount: 1,
+  blankSize: "neighbour",
+  pickerSelected: [],
+  pickerActivePage: 1,
+  reorderOrder: null,
   toolError: "",
   toolBusy: false,
   result: null,
@@ -75,6 +93,7 @@ const render = () => {
       setScreen("error");
     }
   });
+  syncPagePicker(state);
 };
 
 function showToast(message) {
@@ -471,9 +490,114 @@ async function runPdfToImage(runId, signal) {
   render();
 }
 
+const PAGE_TOOLS = new Set([
+  "rotate-pages",
+  "delete-pages",
+  "extract-pages",
+  "reorder-pages",
+  "insert-blank-page"
+]);
+
+async function runPageTool(runId) {
+  const toolId = state.activeTool;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  const failToStep2 = (message) => {
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = message;
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(message);
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    if (toolId === "rotate-pages" || toolId === "delete-pages" || toolId === "extract-pages") {
+      let pages = state.pickerSelected ?? [];
+      if (!pages.length && (state.pageRange ?? "").trim()) {
+        const parsed = parsePageSelection(state.pageRange, entry.pages);
+        if (parsed.error) {
+          failToStep2(parsed.error);
+          return;
+        }
+        pages = parsed.pages;
+      }
+      if (!pages.length) {
+        failToStep2("Select at least one page.");
+        return;
+      }
+      if (toolId === "delete-pages" && pages.length >= entry.pages) {
+        failToStep2("You cannot delete all pages. At least one page must remain.");
+        return;
+      }
+      if (toolId === "rotate-pages") {
+        outcome = await rotatePdfPages({ bytes, pages, angle: Number(state.rotateAngle ?? 90), onProgress });
+      } else if (toolId === "delete-pages") {
+        outcome = await deletePdfPages({ bytes, pages, onProgress });
+      } else {
+        outcome = await extractPdfPages({ bytes, pages, onProgress });
+      }
+    } else if (toolId === "reorder-pages") {
+      const order = state.reorderOrder?.length === entry.pages
+        ? state.reorderOrder
+        : Array.from({ length: entry.pages }, (_, i) => i + 1);
+      outcome = await reorderPdfPages({ bytes, order, onProgress });
+    } else if (toolId === "insert-blank-page") {
+      outcome = await insertBlankPdfPages({
+        bytes,
+        position: state.blankPosition ?? "end",
+        beforePage: state.blankBefore ?? 1,
+        count: state.blankCount ?? 1,
+        size: state.blankSize ?? "neighbour",
+        onProgress
+      });
+    }
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  const suffix = toolId === "rotate-pages" ? "rotated"
+    : toolId === "delete-pages" ? "deleted"
+      : toolId === "extract-pages" ? "extracted"
+        : toolId === "reorder-pages" ? "reordered"
+          : "with blank pages";
+
+  state.result = {
+    kind: toolId,
+    name: `${base} - ${suffix}.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  destroyPagePickerSession();
+  render();
+}
+
 function startProcessing() {
   const toolId = state.activeTool;
-  if (toolId === "merge" || toolId === "split" || toolId === "image-to-pdf" || toolId === "pdf-to-image") {
+  if (toolId === "merge" || toolId === "split" || toolId === "image-to-pdf" || toolId === "pdf-to-image" || PAGE_TOOLS.has(toolId)) {
     const runId = Symbol("processing");
     const controller = new AbortController();
     state.processingRun = runId;
@@ -487,7 +611,8 @@ function startProcessing() {
     const job = toolId === "merge" ? runMerge(runId)
       : toolId === "split" ? runSplit(runId)
         : toolId === "image-to-pdf" ? runImageToPdf(runId, controller.signal)
-          : runPdfToImage(runId, controller.signal);
+          : toolId === "pdf-to-image" ? runPdfToImage(runId, controller.signal)
+            : runPageTool(runId);
     job.catch((error) => {
       if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
@@ -517,14 +642,17 @@ function startProcessing() {
 }
 
 function backWorkflow() {
-  if (state.activeTool === "merge" || state.activeTool === "split" || state.activeTool === "image-to-pdf" || state.activeTool === "pdf-to-image") {
+  if (state.activeTool === "merge" || state.activeTool === "split" || state.activeTool === "image-to-pdf" || state.activeTool === "pdf-to-image" || PAGE_TOOLS.has(state.activeTool)) {
     state.files = [];
     state.toolError = "";
     state.result = null;
     state.pdfPasswordRequired = false;
     state.pdfPasswordError = "";
+    state.pickerSelected = [];
+    state.reorderOrder = null;
   }
   destroyPdfToImageSession();
+  destroyPagePickerSession();
   state.screen = "tools";
   state.step = 1;
 }
@@ -615,6 +743,28 @@ app.addEventListener("click", async (event) => {
     render();
     return;
   }
+  if (button.dataset.pickerPage) {
+    const page = Number(button.dataset.pickerPage);
+    if (state.activeTool === "reorder-pages") {
+      state.pickerActivePage = page;
+      render();
+      return;
+    }
+    if (state.activeTool === "insert-blank-page") {
+      state.pickerActivePage = page;
+      state.blankBefore = page;
+      render();
+      return;
+    }
+    const selected = new Set(state.pickerSelected ?? []);
+    if (selected.has(page)) selected.delete(page);
+    else selected.add(page);
+    state.pickerSelected = Array.from(selected).sort((a, b) => a - b);
+    state.pageRange = formatPageSelection(state.pickerSelected);
+    state.toolError = "";
+    render();
+    return;
+  }
   if (button.dataset.page) {
     state.page = Number(button.dataset.page);
     render();
@@ -662,12 +812,16 @@ app.addEventListener("click", async (event) => {
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split") {
+      if (state.activeTool === "split" || PAGE_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
           break;
         }
+        state.pickerSelected = [];
+        state.pickerActivePage = 1;
+        state.reorderOrder = null;
+        state.pageRange = "";
         showToast(await addToolFiles([file], { replace: true }));
         break;
       }
@@ -695,11 +849,7 @@ app.addEventListener("click", async (event) => {
       });
       break;
     case "create-new":
-      Object.assign(state, openTool(state, "text-to-pdf"));
-      state.files = [{ name: "New document.txt", size: "0 KB", pages: 1 }];
-      state.outputName = "New document.pdf";
-      state.screen = "tool";
-      render();
+      showToast("Text to PDF is coming soon");
       break;
     case "start-scan":
       state.scanStep = "camera";
@@ -728,10 +878,7 @@ app.addEventListener("click", async (event) => {
       render();
       break;
     case "scan-export":
-      state.activeTool = "scan-document-to-pdf";
-      state.outputName = "Scanned document.pdf";
-      state.screen = "result";
-      render();
+      showToast("Scan export is a UI preview");
       break;
     case "next-step":
       if (state.activeTool === "merge") {
@@ -739,15 +886,22 @@ app.addEventListener("click", async (event) => {
           showToast("Add at least one readable PDF to merge");
           break;
         }
-      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image") {
+      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || PAGE_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
-          showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF to split");
+          showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
           break;
         }
         if (file.status && file.status !== "ready") {
           showToast(file.error || "Choose a readable PDF");
           break;
+        }
+        if (PAGE_TOOLS.has(state.activeTool)) {
+          state.pickerSelected = [];
+          state.pickerActivePage = 1;
+          state.reorderOrder = Array.from({ length: file.pages }, (_, i) => i + 1);
+          state.pageRange = "";
+          state.blankBefore = Math.min(file.pages, Math.max(1, state.blankBefore ?? 1));
         }
       } else if (state.activeTool === "image-to-pdf") {
         if (!state.files.some((file) => !file.status || file.status === "ready")) {
@@ -783,8 +937,7 @@ app.addEventListener("click", async (event) => {
       render();
       break;
     case "save-result":
-    case "save-editor":
-      if (action === "save-result" && state.result?.bytes) {
+      if (state.result?.bytes) {
         try {
           const saved = await saveFile(state.result.bytes, state.result.name);
           if (!saved.saved) throw new Error("Save is unavailable in this browser.");
@@ -794,10 +947,11 @@ app.addEventListener("click", async (event) => {
           state.errorMessage = "The file could not be saved. Please try again.";
           setScreen("error");
         }
-        break;
       }
-      await runPlatform(() => saveFile({ name: state.outputName }), (result) => `Saved ${result.name}`);
-      if (action === "save-editor") state.editorChanged = false;
+      break;
+    case "save-editor":
+      state.editorChanged = false;
+      showToast("Editor preview only — no file saved");
       render();
       break;
     case "share-result":
@@ -967,6 +1121,47 @@ app.addEventListener("click", async (event) => {
       state.filter = "all";
       render();
       break;
+    case "picker-select-all": {
+      const entry = state.files.find((f) => !f.status || f.status === "ready");
+      const count = entry?.pages ?? 0;
+      state.pickerSelected = Array.from({ length: count }, (_, i) => i + 1);
+      state.pageRange = count ? (count === 1 ? "1" : `1-${count}`) : "";
+      state.toolError = "";
+      render();
+      break;
+    }
+    case "picker-clear":
+      state.pickerSelected = [];
+      state.pageRange = "";
+      state.toolError = "";
+      render();
+      break;
+    case "picker-move-start":
+    case "picker-move-up":
+    case "picker-move-down":
+    case "picker-move-end": {
+      const entry = state.files.find((f) => !f.status || f.status === "ready");
+      const count = entry?.pages ?? 0;
+      if (!count) break;
+      const order = [...(state.reorderOrder?.length === count
+        ? state.reorderOrder
+        : Array.from({ length: count }, (_, i) => i + 1))];
+      const active = state.pickerActivePage ?? order[0];
+      const index = order.indexOf(active);
+      if (index < 0) break;
+      if (action === "picker-move-start" && index > 0) {
+        order.splice(0, 0, order.splice(index, 1)[0]);
+      } else if (action === "picker-move-up" && index > 0) {
+        [order[index - 1], order[index]] = [order[index], order[index - 1]];
+      } else if (action === "picker-move-down" && index < order.length - 1) {
+        [order[index + 1], order[index]] = [order[index], order[index + 1]];
+      } else if (action === "picker-move-end" && index < order.length - 1) {
+        order.push(order.splice(index, 1)[0]);
+      }
+      state.reorderOrder = order;
+      render();
+      break;
+    }
   }
 });
 
@@ -982,6 +1177,33 @@ app.addEventListener("input", (event) => {
     replacement?.setSelectionRange(cursor, cursor);
   } else if (field.dataset.input === "page-range") {
     state.pageRange = field.value;
+  } else if (field.dataset.input === "picker-range") {
+    state.pageRange = field.value;
+    const entry = state.files.find((f) => !f.status || f.status === "ready");
+    if (entry?.pages) {
+      if (!field.value.trim()) {
+        state.pickerSelected = [];
+        state.toolError = "";
+      } else {
+        const parsed = parsePageSelection(field.value, entry.pages);
+        if (parsed.error) {
+          state.toolError = parsed.error;
+        } else {
+          state.pickerSelected = parsed.pages;
+          state.toolError = "";
+        }
+      }
+      const cursor = field.selectionStart;
+      render();
+      const replacement = app.querySelector('[data-input="picker-range"]');
+      replacement?.focus();
+      replacement?.setSelectionRange(cursor, cursor);
+    }
+  } else if (field.dataset.input === "blank-before") {
+    state.blankBefore = Math.max(1, Number(field.value) || 1);
+    state.pickerActivePage = state.blankBefore;
+  } else if (field.dataset.input === "blank-count") {
+    state.blankCount = Math.min(50, Math.max(1, Number(field.value) || 1));
   } else if (field.dataset.input === "quality") {
     state.quality = Number(field.value);
     render();
@@ -1029,11 +1251,33 @@ app.addEventListener("drop", async (event) => {
 app.addEventListener("dragstart", (event) => {
   const card = event.target.closest("[data-page-id]");
   if (card) state.dragPage = Number(card.dataset.pageId);
+  const reorderCard = event.target.closest("[data-reorder-page]");
+  if (reorderCard) state.dragReorderPage = Number(reorderCard.dataset.reorderPage);
 });
 app.addEventListener("dragover", (event) => {
-  if (event.target.closest("[data-page-id]")) event.preventDefault();
+  if (event.target.closest("[data-page-id]") || event.target.closest("[data-reorder-page]")) {
+    event.preventDefault();
+  }
 });
 app.addEventListener("drop", (event) => {
+  const reorderTarget = event.target.closest("[data-reorder-page]");
+  if (reorderTarget && state.dragReorderPage) {
+    event.preventDefault();
+    const entry = state.files.find((f) => !f.status || f.status === "ready");
+    const count = entry?.pages ?? 0;
+    const order = [...(state.reorderOrder?.length === count
+      ? state.reorderOrder
+      : Array.from({ length: count }, (_, i) => i + 1))];
+    const from = order.indexOf(state.dragReorderPage);
+    const to = order.indexOf(Number(reorderTarget.dataset.reorderPage));
+    if (from >= 0 && to >= 0) {
+      order.splice(to, 0, order.splice(from, 1)[0]);
+      state.reorderOrder = order;
+    }
+    state.dragReorderPage = null;
+    render();
+    return;
+  }
   const target = event.target.closest("[data-page-id]");
   if (!target || !state.dragPage) return;
   event.preventDefault();

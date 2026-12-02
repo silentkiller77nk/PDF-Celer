@@ -3,6 +3,7 @@ import { toolGroups } from "../tools.js";
 import { icon } from "../icons.js";
 import { formatFileSize } from "../format.js";
 import { activeTool, escapeHtml, renderIconButton, toolIcon } from "../components.js";
+import { renderPagePicker } from "../components/page-picker.js";
 
 const filters = [
   ["all", "All"], ["organize", "Organize"], ["convert", "Convert"],
@@ -133,12 +134,53 @@ function pdfToImageOptions(state) {
       : `<p class="muted">Single-page PDFs download as one image; multi-page PDFs download as a ZIP.</p>`}`;
 }
 
+function rotateOptions(state) {
+  const angle = Number(state.rotateAngle ?? 90);
+  return `<div class="field"><span class="field-title">Rotation angle</span>
+      <div class="choice-row">
+        ${[90, 180, 270].map((val) =>
+          `<button class="choice" type="button" data-setting="rotateAngle:${val}" aria-pressed="${angle === val}">${val}°</button>`
+        ).join("")}
+      </div>
+      <small class="muted">Adds to each selected page's existing rotation.</small>
+    </div>`;
+}
+
+function insertBlankOptions(state) {
+  const position = state.blankPosition ?? "end";
+  const count = state.blankCount ?? 1;
+  const size = state.blankSize ?? "neighbour";
+  const maxPage = state.files.find((f) => !f.status || f.status === "ready")?.pages ?? 1;
+  return `<div class="field"><span class="field-title">Position</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="blankPosition:end" aria-pressed="${position === "end"}">At end</button>
+        <button class="choice" type="button" data-setting="blankPosition:before" aria-pressed="${position === "before"}">Before page</button>
+      </div>
+    </div>
+    ${position === "before"
+      ? `<div class="field"><label for="blank-before">Before page</label><input id="blank-before" class="text-input" type="number" min="1" max="${maxPage}" value="${state.blankBefore ?? 1}" data-input="blank-before"></div>`
+      : ""}
+    <div class="field"><label for="blank-count">How many blank pages</label><input id="blank-count" class="text-input" type="number" min="1" max="50" value="${count}" data-input="blank-count"></div>
+    <div class="field"><span class="field-title">Page size</span>
+      <div class="choice-row">
+        ${[["neighbour", "Same as neighbouring"], ["a4", "A4"], ["letter", "Letter"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="blankSize:${val}" aria-pressed="${size === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
   if (id === "split") return splitOptions(state);
   if (id === "image-to-pdf") return imageToPdfOptions(state);
   if (id === "pdf-to-image") return pdfToImageOptions(state);
+  if (id === "rotate-pages") return rotateOptions(state);
+  if (id === "delete-pages") return `<p class="muted">Select the pages to remove. At least one page must remain.</p>`;
+  if (id === "extract-pages") return `<p class="muted">Select the pages to extract into a new PDF.</p>`;
+  if (id === "reorder-pages") return `<p class="muted">Select a page thumbnail and use the move buttons to change its order.</p>`;
+  if (id === "insert-blank-page") return insertBlankOptions(state);
   if (id === "compress") {
     return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
   }
@@ -193,26 +235,48 @@ function stepCopy(tool, step) {
     if (tool.id === "split") return "Choose the PDF you want to split.";
     if (tool.id === "image-to-pdf") return "Add JPG, PNG, or WebP images. They are combined in the order shown.";
     if (tool.id === "pdf-to-image") return "Choose the PDF you want to export as images.";
+    if (tool.id === "rotate-pages") return "Choose the PDF whose pages you want to rotate.";
+    if (tool.id === "delete-pages") return "Choose the PDF you want to remove pages from.";
+    if (tool.id === "extract-pages") return "Choose the PDF you want to extract pages from.";
+    if (tool.id === "reorder-pages") return "Choose the PDF whose pages you want to reorder.";
+    if (tool.id === "insert-blank-page") return "Choose the PDF where you want to insert blank pages.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
   if (tool.id === "split") return "Choose a page range or split every page.";
   if (tool.id === "image-to-pdf") return "Choose page size, orientation, and margins.";
   if (tool.id === "pdf-to-image") return "Choose image format, resolution, and pages.";
+  if (tool.id === "rotate-pages") return "Select pages and choose the rotation angle.";
+  if (tool.id === "delete-pages") return "Select the pages you want to delete.";
+  if (tool.id === "extract-pages") return "Select the pages you want to extract.";
+  if (tool.id === "reorder-pages") return "Arrange pages in your preferred order.";
+  if (tool.id === "insert-blank-page") return "Choose where to insert blank pages, how many, and the page size.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
 
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image"]);
+const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", ...PAGE_TOOLS]);
+
+function pagePickerForTool(state, toolId) {
+  if (!PAGE_TOOLS.has(toolId)) return "";
+  if (toolId === "reorder-pages") return renderPagePicker(state, { mode: "reorder" });
+  if (toolId === "insert-blank-page") {
+    return (state.blankPosition ?? "end") === "before"
+      ? renderPagePicker(state, { mode: "single" })
+      : "";
+  }
+  return renderPagePicker(state, { mode: "multi" });
+}
 
 export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || PAGE_TOOLS.has(tool.id);
   const addLabel = tool.id === "merge" ? "Add PDFs"
-    : tool.id === "split" || tool.id === "pdf-to-image" ? "Choose PDF"
+    : singlePdf ? "Choose PDF"
       : tool.id === "image-to-pdf" ? "Add images"
         : "Add more";
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image";
   const emptyTitle = tool.id === "image-to-pdf" ? "No images added yet" : "No PDFs added yet";
   const emptyCopy = tool.id === "image-to-pdf"
     ? "Your images are processed locally and never uploaded."
@@ -240,7 +304,7 @@ export function toolScreen(state) {
               : fileRows(state)}
           </div>
           <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>`
-          : state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}
+          : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`}
         ${state.toolError ? `<p class="muted" style="color:var(--danger);margin:12px 0 0">${escapeHtml(state.toolError)}</p>` : ""}
         <div class="flow-actions">
           <button class="button button-quiet" type="button" data-action="${step === 1 ? "back-workflow" : "previous-step"}">${step === 1 ? "Cancel" : "Back"}</button>
@@ -262,12 +326,17 @@ export function processingScreen(state) {
     : tool.id === "split" ? "Splitting your PDF"
       : tool.id === "image-to-pdf" ? "Creating your PDF"
         : tool.id === "pdf-to-image" ? "Exporting PDF pages"
-          : "Preparing your preview";
+          : tool.id === "rotate-pages" ? "Rotating pages"
+            : tool.id === "delete-pages" ? "Deleting pages"
+              : tool.id === "extract-pages" ? "Extracting pages"
+                : tool.id === "reorder-pages" ? "Reordering pages"
+                  : tool.id === "insert-blank-page" ? "Inserting blank pages"
+                    : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
   return `<section class="result-card panel screen-enter">
-    <span class="drop-icon">${icon(tool.id === "split" ? "split" : tool.id === "merge" ? "merge" : tool.id === "image-to-pdf" || tool.id === "pdf-to-image" ? "image" : "compress", "", 25)}</span>
+    <span class="drop-icon">${icon(tool.id === "split" ? "split" : tool.id === "merge" ? "merge" : tool.id === "image-to-pdf" || tool.id === "pdf-to-image" ? "image" : "file", "", 25)}</span>
     <h1 class="page-heading" style="font-size:25px;margin:10px 0">${title}</h1>
     <p class="muted">${copy}</p>
     <div class="processing"><div class="progress-track"><div class="progress-fill" style="width:${state.progress ?? 0}%"></div></div><p class="mono">${state.progress ?? 0}%</p></div>
@@ -293,17 +362,18 @@ function realResultMeta(result) {
 export function resultScreen(state) {
   const result = state.result;
   const real = Boolean(result?.bytes);
-  const tool = activeTool(state);
   const title = !real ? "Your preview is ready"
     : result.kind === "merge" ? "Your merged PDF is ready"
       : result.kind === "image-to-pdf" ? "Your PDF is ready"
         : result.kind === "pdf-to-image" ? (result.multiFile ? "Your images are ready" : "Your image is ready")
-          : "Your split files are ready";
+          : result.kind === "split" ? "Your split files are ready"
+            : "Your updated PDF is ready";
   const subtitle = !real ? "This is a fake success result. No PDF was changed."
     : result.kind === "merge" ? "Pages were copied in file order."
       : result.kind === "image-to-pdf" ? "Images were combined into a PDF locally."
         : result.kind === "pdf-to-image" ? "Pages were rendered locally to images."
-          : "The requested pages were saved as new PDFs.";
+          : result.kind === "split" ? "The requested pages were saved as new PDFs."
+            : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
   const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
   const scaleNote = real && result.clampedPages?.length
