@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const [appSource, mobileCss, tokensCss] = await Promise.all([
-  readFile(new URL("../ui-shared/app.js", import.meta.url), "utf8"),
+const [componentsSource, viewerSource, homeSource, renderSource, mobileCss, tokensCss] = await Promise.all([
+  readFile(new URL("../ui-shared/components.js", import.meta.url), "utf8"),
+  readFile(new URL("../ui-shared/screens/viewer.js", import.meta.url), "utf8"),
+  readFile(new URL("../ui-shared/screens/home.js", import.meta.url), "utf8"),
+  readFile(new URL("../ui-shared/router/render.js", import.meta.url), "utf8"),
   readFile(new URL("../ui-mobile/mobile.css", import.meta.url), "utf8"),
   readFile(new URL("../ui-shared/tokens.css", import.meta.url), "utf8")
 ]);
@@ -71,20 +74,20 @@ test("mobile toasts sit above the FAB and fixed page controls", () => {
 });
 
 test("mobile Viewer keeps Edit in the top bar and omits the duplicate toolbar button", () => {
-  const toolbar = appSource.match(/const mobileToolbar = ([^\n]+);/)?.[0];
+  const toolbar = viewerSource.match(/const mobileToolbar = ([^\n]+);/)?.[0];
   assert.ok(toolbar, "the mobile Viewer toolbar should exist");
   assert.doesNotMatch(toolbar, /data-screen="editor"/);
-  assert.match(appSource, /state\.screen === "viewer" \? `<button class="button button-primary"[^`]*data-screen="editor"/);
+  assert.match(componentsSource, /state\.screen === "viewer" \? `<button class="button button-primary"[^`]*data-screen="editor"/);
 });
 
 test("the mobile Viewer hides the floating action button above fixed page controls", () => {
-  assert.match(appSource, /const mobileActions = state\.screen === "viewer" \? "" :/);
+  assert.match(componentsSource, /const mobileActions = state\.screen === "viewer" \? "" :/);
 });
 
 test("the mobile Files screen renders recent files or an empty state", () => {
-  const filesScreen = appSource.match(/case "files": return ([^\n]+);/)?.[1];
-  assert.ok(filesScreen, "the Files screen should be routed");
-  assert.match(filesScreen, /My files/);
-  assert.match(filesScreen, /recentCard\(\)/);
-  assert.match(filesScreen, /empty-state/);
+  assert.match(renderSource, /case "files": return filesScreen\(state\);/);
+  assert.match(homeSource, /export function filesScreen\(state\) \{/);
+  assert.match(homeSource, /My files/);
+  assert.match(homeSource, /recentCard\(state\)/);
+  assert.match(homeSource, /empty-state/);
 });
