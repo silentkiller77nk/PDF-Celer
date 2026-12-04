@@ -106,3 +106,31 @@ export async function shareFile(file) {
 export async function capturePhoto() {
   return { captured: true, name: "Scan page 1.jpg" };
 }
+
+export function registerLaunchFileConsumer(onFile) {
+  if (typeof window === "undefined" || !("launchQueue" in window) || typeof window.launchQueue?.setConsumer !== "function") {
+    return;
+  }
+  window.launchQueue.setConsumer(async (launchParams) => {
+    const handle = launchParams?.files?.[0];
+    if (!handle || typeof handle.getFile !== "function") return;
+    const file = await handle.getFile();
+    if (file) onFile(file);
+  });
+}
+
+export function isStandaloneMode() {
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    window.matchMedia?.("(display-mode: standalone)").matches
+    || window.navigator?.standalone === true
+  );
+}
+
+export function isIosSafari() {
+  if (typeof navigator === "undefined" || typeof window === "undefined") return false;
+  const ua = String(navigator.userAgent ?? "");
+  const isIos = /iPad|iPhone|iPod/.test(ua) && !window.MSStream;
+  const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+  return isIos && isSafari;
+}

@@ -1,6 +1,16 @@
 import { advanceWorkflow, createInitialState, isDeveloperMode, layoutForWidth, openTool } from "./app-state.js";
 import { getTool } from "./components.js";
-import { capturePhoto, openFile, pickMultipleFiles, saveFile, shareFile } from "../platform/platform.js";
+import {
+  capturePhoto,
+  isIosSafari,
+  isStandaloneMode,
+  openFile,
+  pickMultipleFiles,
+  registerLaunchFileConsumer,
+  saveFile,
+  shareFile
+} from "../platform/platform.js";
+import { applyPwaUpdate, initPwaUpdates } from "./pwa.js";
 import { formatFileSize } from "./format.js";
 import { inspectPdfFile } from "./pdf/inspect.js";
 import { imagesToPdf, inspectImageFile } from "./pdf/image-to-pdf.js";
@@ -89,8 +99,15 @@ const state = Object.assign(createInitialState(), {
   toolBusy: false,
   result: null,
   processingRun: null,
-  processingAbort: null
+  processingAbort: null,
+  isOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
+  isStandalone: isStandaloneMode(),
+  isIosSafari: isIosSafari(),
+  canInstall: false,
+  updateAvailable: false
 });
+
+let deferredInstallPrompt = null;
 
 let pdfToImageSession = null;
 
@@ -1233,6 +1250,18 @@ app.addEventListener("click", async (event) => {
       state.sidebarCollapsed = !state.sidebarCollapsed;
       render();
       break;
+    case "install-app":
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice.catch(() => {});
+        deferredInstallPrompt = null;
+        state.canInstall = false;
+        render();
+      }
+      break;
+    case "refresh-app":
+      await applyPwaUpdate();
+      break;
     case "skip-onboarding":
       setScreen("home");
       break;
@@ -1498,6 +1527,38 @@ layoutBreakpoint.addEventListener("change", (event) => {
   const layout = event.matches ? "desktop" : "mobile";
   if (state.layout !== layout) {
     state.layout = layout;
+    render();
+  }
+});
+
+window.addEventListener("online", () => {
+  state.isOnline = true;
+  render();
+});
+
+window.addEventListener("offline", () => {
+  state.isOnline = false;
+  render();
+});
+
+window.addEventListener("beforeinstallprompt", (event) => {
+  event.preventDefault();
+  deferredInstallPrompt = event;
+  state.canInstall = true;
+  render();
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  state.canInstall = false;
+  state.isStandalone = true;
+  render();
+});
+
+registerLaunchFileConsumer((file) => openPdfFile(file));
+void initPwaUpdates({
+  onUpdateAvailable: () => {
+    state.updateAvailable = true;
     render();
   }
 });

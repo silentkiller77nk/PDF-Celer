@@ -11,7 +11,12 @@ export function settingsScreen(state) {
     ${row("OCR languages", "Language packs are not available in this UI round.", '<button class="choice" type="button" disabled>English · 18 MB · Soon</button><button class="choice" type="button" disabled>Tamil · 22 MB · Soon</button>')}
     ${row("Storage used", "Local demo data only.", '<span class="mono">2.4 MB</span>')}
     ${row("Recent files", "Remove the recent file list.", '<button class="choice" type="button" data-action="clear-recent">Clear recent list</button>')}
-    ${row("Privacy", "Works offline. Your files stay on your device.", `<button class="choice" type="button" data-action="privacy">${icon("shield", "", 15)} Privacy Policy</button>`)}
+    ${!state.isStandalone && state.canInstall
+      ? row("Install app", "Install PDF Celer on this device.", '<button class="choice" type="button" data-action="install-app">Install app</button>')
+      : !state.isStandalone && state.isIosSafari
+        ? row("Install app", "Add PDF Celer to your Home Screen in Safari.", '<span class="muted">Share → Add to Home Screen</span>')
+        : ""}
+    ${row("Privacy", "Your files stay on this device.", `<button class="choice" type="button" data-action="privacy">${icon("shield", "", 15)} Privacy Policy</button>`)}
   </div>
   ${state.developerMode ? `<section class="developer-section"><h2 class="section-title">Developer</h2><div class="settings-list">
     ${row("Preview states", "Explore dialogs and app states.", '<button class="choice" type="button" data-action="recover">Recovery</button><button class="choice" type="button" data-action="error-preview">Error preview</button><button class="choice" type="button" data-action="large-file">Large file</button><button class="choice" type="button" data-action="skeleton-preview">Loading skeleton</button>')}

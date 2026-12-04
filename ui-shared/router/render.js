@@ -38,5 +38,8 @@ export function render(state) {
   app.innerHTML = `<div class="app-shell ${state.sidebarCollapsed ? "sidebar-collapsed" : ""}">
     ${state.layout === "desktop" ? sidebar(state) : ""}<div class="main-column">${topbar(state)}<main class="content" id="main-content">${screenContent(state)}</main></div>
     ${mobileNavigation(state)}${modal(state)}<div class="toast" role="status" aria-live="polite" ${state.toast ? "" : "hidden"}>${escapeHtml(state.toast)}</div>
+    ${state.updateAvailable && state.screen !== "processing"
+      ? `<div class="toast" data-update-banner role="status" aria-live="polite" style="display:flex;align-items:center;gap:10px;bottom:${state.toast ? "74px" : "20px"}"><span>New version available</span><button class="button button-primary" type="button" data-action="refresh-app" style="padding:5px 12px;font-size:12px">Refresh</button></div>`
+      : ""}
   </div>`;
 }

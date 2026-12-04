@@ -33,7 +33,7 @@ export function sidebar(state) {
     <nav class="nav-list" aria-label="Main navigation">
       ${entries.map(([screen, label, iconName]) => `<button class="nav-item" type="button" data-screen="${screen}" ${state.screen === screen ? 'aria-current="page"' : ""}>${icon(iconName)}<span class="nav-item-label">${label}</span></button>`).join("")}
     </nav>
-    <p class="sidebar-caption">Your documents stay on this device.<br><br><span class="offline-badge">${icon("cloud", "", 15)} Works offline</span></p>
+    <p class="sidebar-caption">Your files stay on this device.${state.isOnline === false ? `<br><br><span class="offline-badge">${icon("cloud", "", 15)} Offline</span>` : ""}</p>
   </aside>`;
 }
 
@@ -62,6 +62,7 @@ export function topbar(state) {
     ${sidebarToggle}${screenTitle}
     ${search}
     <div class="topbar-actions">
+      ${isDesktop && state.canInstall && !state.isStandalone ? '<button class="button button-secondary" type="button" data-action="install-app">Install app</button>' : ""}
       ${renderIconButton("theme", state.theme === "dark" ? "Switch to light theme" : "Switch to dark theme", state.theme === "dark" ? "sun" : "moon")}
       ${openButton}
       ${state.screen === "viewer" ? `<button class="button button-primary" type="button" data-screen="editor">${icon("pen")}<span class="button-label">Edit</span></button>` : ""}

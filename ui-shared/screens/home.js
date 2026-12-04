@@ -25,7 +25,7 @@ export function homeScreen(state) {
     <div class="quick-grid">${quick}</div>
     <div class="section-header"><h2 class="section-title">Recent files</h2>${state.recent ? '<button class="button button-quiet" type="button" data-action="clear-recent">Clear all</button>' : ""}</div>
     ${state.recent ? `<div class="recent-grid">${recentCard(state)}</div>` : `<div class="empty-state"><span class="empty-illustration">${icon("clock", "", 25)}</span><strong>No recent files</strong><p>Files you open will show up here.</p><button class="button button-secondary" type="button" data-action="open-file">Open a file</button></div>`}
-    <footer class="privacy-line">Works offline. Your files never leave your device.</footer>
+    <footer class="privacy-line">Your files stay on this device.</footer>
   </section>`;
 }
 

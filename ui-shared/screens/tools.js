@@ -38,7 +38,7 @@ export function toolsScreen(state) {
   const groups = toolGroups.filter((group) => visible.some((tool) => tool.group === group.id));
   return `<section class="screen-enter">
     <p class="eyebrow">Everything you need in one place</p><h1 class="page-heading">All tools</h1>
-    <div class="tool-status"><span class="offline-badge">${icon("cloud", "", 15)} Offline</span></div>
+    ${state.isOnline === false ? `<div class="tool-status"><span class="offline-badge">${icon("cloud", "", 15)} Offline</span></div>` : ""}
     <div class="filter-row" role="group" aria-label="Filter tools">${filters.map(([id, label]) => `<button class="filter-chip" type="button" data-filter="${id}" aria-pressed="${state.filter === id}">${label}</button>`).join("")}</div>
     ${groups.length ? groups.map((group) => `<section class="tool-group"><h2 class="section-title">${group.name}</h2><div class="tool-grid">${visible.filter((tool) => tool.group === group.id).map(toolCard).join("")}</div></section>`).join("") : `<div class="no-results"><span class="empty-illustration">${icon("search", "", 24)}</span><strong>No tool found</strong><p>Try a different name or category.</p><button class="button button-secondary" type="button" data-action="clear-search">Clear search</button></div>`}
   </section>`;
