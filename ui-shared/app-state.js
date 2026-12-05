@@ -50,6 +50,7 @@ export function openTool(state, toolId) {
     || toolId === "split"
     || toolId === "image-to-pdf"
     || toolId === "pdf-to-image"
+    || toolId === "fill-form"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
     || TEXT_TOOLS.has(toolId);
@@ -70,6 +71,7 @@ export function openTool(state, toolId) {
       : {}),
     ...(STAMP_TOOLS.has(toolId) || toolId === "pdf-to-text" ? { pageRange: "all" } : {}),
     ...(toolId === "text-to-pdf" ? { textPdfBody: "", textPdfTitle: "" } : {}),
+    ...(toolId === "fill-form" ? { formFields: [], formValues: {}, formFlatten: false, formHasXfa: false } : {}),
     ...(usesRealFiles ? { files: [] } : {})
   };
 }

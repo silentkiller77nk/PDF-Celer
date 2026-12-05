@@ -14,6 +14,7 @@ import {
 import { applyPwaUpdate, initPwaUpdates } from "./pwa.js";
 import { formatFileSize } from "./format.js";
 import { inspectPdfFile } from "./pdf/inspect.js";
+import { fillPdfForm, inspectPdfForm } from "./pdf/fill-form.js";
 import { imagesToPdf, inspectImageFile } from "./pdf/image-to-pdf.js";
 import { mergePdfs } from "./pdf/merge.js";
 import {
@@ -104,6 +105,10 @@ const state = Object.assign(createInitialState(), {
   textPdfPageSize: "a4",
   textPdfFontSize: 12,
   textPdfMargin: "normal",
+  formFields: [],
+  formValues: {},
+  formFlatten: false,
+  formHasXfa: false,
   toolError: "",
   toolBusy: false,
   result: null,
@@ -867,6 +872,123 @@ async function runTextToPdf(runId, signal) {
   render();
 }
 
+async function addFillFormFile(file) {
+  if (!file) return "No file selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  state.formFields = [];
+  state.formValues = {};
+  state.formHasXfa = false;
+  render();
+
+  try {
+    if (file.size === 0) {
+      const msg = "This file is empty (0 bytes).";
+      state.files = [{ name: file.name, size: formatFileSize(0), pages: 0, file, status: "corrupt", error: msg }];
+      state.toolError = `${file.name}: ${msg}`;
+      return "Could not open PDF";
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      showToast("Large file (>50 MB) — processing may take a moment");
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const info = await inspectPdfForm(bytes);
+    const values = {};
+    for (const f of info.fields) values[f.name] = f.value;
+    state.formFields = info.fields;
+    state.formValues = values;
+    state.formHasXfa = info.hasXfa;
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: info.pageCount,
+      file,
+      status: "ready",
+      error: ""
+    }];
+    if (info.fillableCount === 0) {
+      state.toolError = "No fillable form fields found in this PDF.";
+      return "No fillable fields found";
+    }
+    return `${info.fillableCount} fillable field${info.fillableCount === 1 ? "" : "s"} found`;
+  } catch (error) {
+    const msg = error?.message || "This file is corrupt or not a PDF.";
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: 0,
+      file,
+      status: /encrypted/i.test(msg) ? "encrypted" : "corrupt",
+      error: msg
+    }];
+    state.toolError = `${file.name}: ${msg}`;
+    return "Could not open PDF";
+  } finally {
+    state.toolBusy = false;
+    render();
+  }
+}
+
+async function runFillForm(runId, signal) {
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await fillPdfForm({
+      bytes,
+      values: state.formValues ?? {},
+      flatten: Boolean(state.formFlatten),
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not fill this PDF form.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "fill-form",
+    name: `${base} - filled.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.size,
+    pageCount: outcome.pageCount,
+    filledCount: outcome.filledCount,
+    flattened: outcome.flattened,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  state.formFields = [];
+  state.formValues = {};
+  render();
+}
+
 function startProcessing() {
   const toolId = state.activeTool;
   if (
@@ -876,6 +998,7 @@ function startProcessing() {
     || toolId === "pdf-to-image"
     || toolId === "pdf-to-text"
     || toolId === "text-to-pdf"
+    || toolId === "fill-form"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
   ) {
@@ -895,8 +1018,9 @@ function startProcessing() {
           : toolId === "pdf-to-image" ? runPdfToImage(runId, controller.signal)
             : toolId === "pdf-to-text" ? runPdfToText(runId, controller.signal)
               : toolId === "text-to-pdf" ? runTextToPdf(runId, controller.signal)
-                : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
-                  : runPageTool(runId);
+                : toolId === "fill-form" ? runFillForm(runId, controller.signal)
+                  : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
+                    : runPageTool(runId);
     job.catch((error) => {
       if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
@@ -933,12 +1057,17 @@ function backWorkflow() {
     || state.activeTool === "pdf-to-image"
     || state.activeTool === "pdf-to-text"
     || state.activeTool === "text-to-pdf"
+    || state.activeTool === "fill-form"
     || PAGE_TOOLS.has(state.activeTool)
     || STAMP_TOOLS.has(state.activeTool)
   ) {
     state.files = [];
     state.textPdfBody = "";
     state.textPdfTitle = "";
+    state.formFields = [];
+    state.formValues = {};
+    state.formFlatten = false;
+    state.formHasXfa = false;
     state.toolError = "";
     state.result = null;
     state.pdfPasswordRequired = false;
@@ -1125,6 +1254,15 @@ app.addEventListener("click", async (event) => {
         showToast(await addImageFiles(files));
         break;
       }
+      if (state.activeTool === "fill-form") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addFillFormFile(file));
+        break;
+      }
       if (state.activeTool === "pdf-to-image") {
         const file = await openFile("application/pdf,.pdf");
         if (!file) {
@@ -1218,7 +1356,7 @@ app.addEventListener("click", async (event) => {
           break;
         }
         state.toolError = "";
-      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -1513,6 +1651,13 @@ app.addEventListener("click", async (event) => {
 
 app.addEventListener("input", (event) => {
   const field = event.target;
+  if (field.dataset.formField !== undefined) {
+    if (field.type !== "checkbox" && field.type !== "radio" && field.tagName !== "SELECT") {
+      state.formValues = { ...(state.formValues ?? {}), [field.dataset.formField]: field.value };
+      state.toolError = "";
+    }
+    return;
+  }
   if (field.dataset.input === "global-search") {
     state.search = field.value;
     state.screen = "tools";
@@ -1587,13 +1732,24 @@ app.addEventListener("input", (event) => {
 });
 
 app.addEventListener("change", (event) => {
-  if (event.target.dataset.change === "format") state.format = event.target.value;
-  if (event.target.dataset.toggle === "skipFirstPage") {
-    state.skipFirstPage = event.target.checked;
+  const field = event.target;
+  if (field.dataset.formField !== undefined) {
+    const value = field.type === "checkbox" ? field.checked : field.value;
+    state.formValues = { ...(state.formValues ?? {}), [field.dataset.formField]: value };
+    state.toolError = "";
+    return;
+  }
+  if (field.dataset.change === "format") state.format = field.value;
+  if (field.dataset.toggle === "skipFirstPage") {
+    state.skipFirstPage = field.checked;
     render();
   }
-  if (event.target.dataset.toggle === "includePageHeaders") {
-    state.includePageHeaders = event.target.checked;
+  if (field.dataset.toggle === "includePageHeaders") {
+    state.includePageHeaders = field.checked;
+    render();
+  }
+  if (field.dataset.toggle === "formFlatten") {
+    state.formFlatten = field.checked;
     render();
   }
 });

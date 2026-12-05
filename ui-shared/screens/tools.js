@@ -341,6 +341,89 @@ function textToPdfOptions(state) {
     </div>`;
 }
 
+function fillFormOptions(state) {
+  return `<div class="field">
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px;cursor:pointer">
+        <input type="checkbox" data-toggle="formFlatten" ${state.formFlatten ? "checked" : ""} style="width:18px;height:18px">
+        <span>Flatten form (make fields non-editable)</span>
+      </label>
+      <small class="muted">Flattening merges field values into the page so they can no longer be edited.</small>
+    </div>`;
+}
+
+function fillFormFieldsView(state) {
+  const fields = state.formFields ?? [];
+  const fillableCount = fields.filter((f) => !f.readOnly).length;
+  if (!fields.length || fillableCount === 0) {
+    return `<div class="panel" style="padding:18px;margin:14px 0">
+      <strong>No fillable form fields found in this PDF.</strong>
+      <p class="muted" style="margin:6px 0 0">${state.formHasXfa
+        ? "This PDF uses XFA forms, which are not supported. Only standard AcroForm PDFs can be filled."
+        : "Scanned PDFs and flat documents do not contain fillable AcroForm fields."}</p>
+    </div>`;
+  }
+
+  const values = state.formValues ?? {};
+  const rows = fields.map((field, index) => {
+    const id = `form-field-${index}`;
+    const val = Object.prototype.hasOwnProperty.call(values, field.name) ? values[field.name] : field.value;
+    const ro = field.readOnly;
+    const roTag = ro ? ' <span class="badge" style="font-size:10px">Read-only</span>' : "";
+    const reqTag = field.required ? ' <span style="color:var(--danger)" aria-hidden="true">*</span>' : "";
+
+    if (field.type === "checkbox") {
+      return `<div class="field" style="margin-bottom:12px">
+        <label for="${id}" style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:${ro ? "not-allowed" : "pointer"}">
+          <input id="${id}" type="checkbox" data-form-field="${escapeHtml(field.name)}" ${val ? "checked" : ""} ${ro ? "disabled" : ""} style="width:20px;height:20px">
+          <span>${escapeHtml(field.label)}${reqTag}${roTag}</span>
+        </label>
+      </div>`;
+    }
+
+    if (field.type === "radio") {
+      return `<fieldset class="field" style="border:0;padding:0;margin:0 0 12px">
+        <legend class="field-title">${escapeHtml(field.label)}${reqTag}${roTag}</legend>
+        <div style="display:flex;flex-wrap:wrap;gap:10px">
+          ${field.options.map((opt, optIdx) => {
+            const optId = `${id}-${optIdx}`;
+            return `<label for="${optId}" style="display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 10px;border:1px solid var(--border);border-radius:8px;cursor:${ro ? "not-allowed" : "pointer"}">
+              <input id="${optId}" type="radio" name="${escapeHtml(id)}" value="${escapeHtml(opt)}" data-form-field="${escapeHtml(field.name)}" ${val === opt ? "checked" : ""} ${ro ? "disabled" : ""} style="width:18px;height:18px">
+              <span>${escapeHtml(opt)}</span>
+            </label>`;
+          }).join("")}
+        </div>
+      </fieldset>`;
+    }
+
+    if (field.type === "dropdown" || field.type === "optionlist") {
+      return `<div class="field" style="margin-bottom:12px">
+        <label for="${id}">${escapeHtml(field.label)}${reqTag}${roTag}</label>
+        <select id="${id}" class="text-input" data-form-field="${escapeHtml(field.name)}" ${ro ? "disabled" : ""} style="min-height:44px">
+          <option value="">Select…</option>
+          ${field.options.map((opt) => `<option value="${escapeHtml(opt)}" ${val === opt ? "selected" : ""}>${escapeHtml(opt)}</option>`).join("")}
+        </select>
+      </div>`;
+    }
+
+    if (field.multiline) {
+      return `<div class="field" style="margin-bottom:12px">
+        <label for="${id}">${escapeHtml(field.label)}${reqTag}${roTag}</label>
+        <textarea id="${id}" class="text-input" rows="3" data-form-field="${escapeHtml(field.name)}" ${field.maxLength ? `maxlength="${field.maxLength}"` : ""} ${ro ? "readonly disabled" : ""} style="width:100%;min-height:72px;resize:vertical">${escapeHtml(val ?? "")}</textarea>
+      </div>`;
+    }
+
+    return `<div class="field" style="margin-bottom:12px">
+      <label for="${id}">${escapeHtml(field.label)}${reqTag}${roTag}</label>
+      <input id="${id}" type="text" class="text-input" value="${escapeHtml(val ?? "")}" data-form-field="${escapeHtml(field.name)}" ${field.maxLength ? `maxlength="${field.maxLength}"` : ""} ${ro ? "readonly disabled" : ""} style="min-height:44px">
+    </div>`;
+  }).join("");
+
+  return `<div class="panel" style="padding:14px;margin:14px 0">
+    <p class="muted" style="margin:0 0 12px"><strong>${fillableCount} fillable field${fillableCount === 1 ? "" : "s"} found</strong></p>
+    ${rows}
+  </div>`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
@@ -357,6 +440,7 @@ export function workflowOptions(state) {
   if (id === "header-and-footer") return headerFooterOptions(state);
   if (id === "pdf-to-text") return pdfToTextOptions(state);
   if (id === "text-to-pdf") return textToPdfOptions(state);
+  if (id === "fill-form") return fillFormOptions(state);
   if (id === "compress") {
     return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
   }
@@ -422,6 +506,7 @@ function stepCopy(tool, step) {
     if (tool.id === "header-and-footer") return "Choose the PDF you want to add headers and footers to.";
     if (tool.id === "pdf-to-text") return "Choose the PDF you want to extract text from.";
     if (tool.id === "text-to-pdf") return "Type or paste English or Tamil text, or import a .txt file.";
+    if (tool.id === "fill-form") return "Choose a PDF with fillable AcroForm fields.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
@@ -438,13 +523,14 @@ function stepCopy(tool, step) {
   if (tool.id === "header-and-footer") return "Set header and footer text, tokens, and page range.";
   if (tool.id === "pdf-to-text") return "Choose page range and header options.";
   if (tool.id === "text-to-pdf") return "Choose page size, font size, margins, and optional title.";
+  if (tool.id === "fill-form") return "Fill in the form fields and choose whether to flatten.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
 
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
 const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", "fill-form", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function stampPreview(state, toolId) {
   if (!STAMP_TOOLS.has(toolId)) return "";
@@ -541,6 +627,9 @@ export function isWorkflowActionDisabled(state) {
     return readyFiles[0].pages < 1 || !(state.reorderOrder?.length ?? readyFiles[0].pages);
   }
   if (state.activeTool === "insert-blank-page") return false;
+  if (state.activeTool === "fill-form") {
+    return (state.formFields ?? []).filter((f) => !f.readOnly).length === 0;
+  }
   if (state.activeTool === "add-watermark" && !String(state.watermarkText ?? "CONFIDENTIAL").trim()) {
     return true;
   }
@@ -564,13 +653,14 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
         : tool.id === "pdf-to-text" ? "Extract Text"
           : tool.id === "text-to-pdf" ? "Create PDF"
-            : realTool ? "Create files" : "Create preview";
+            : tool.id === "fill-form" ? "Save Filled PDF"
+              : realTool ? "Create files" : "Create preview";
   const addLabel = tool.id === "merge" ? "Add PDFs"
     : singlePdf ? "Choose PDF"
       : tool.id === "image-to-pdf" ? "Add images"
@@ -599,7 +689,9 @@ export function toolScreen(state) {
       <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>`;
   const step2Body = tool.id === "text-to-pdf"
     ? `${textToPdfEditor(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
-    : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
+    : tool.id === "fill-form"
+      ? `${fillFormFieldsView(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
+      : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
   return `<section class="tool-flow screen-enter">
     <button class="back-link" type="button" data-action="back-workflow">${icon("back")} All tools</button>
     <h1 class="page-heading">${escapeHtml(tool.name)}</h1>${stepper(state)}
@@ -639,7 +731,8 @@ export function processingScreen(state) {
                         : tool.id === "header-and-footer" ? "Adding header and footer"
                           : tool.id === "pdf-to-text" ? "Extracting text"
                             : tool.id === "text-to-pdf" ? "Creating your PDF"
-                              : "Preparing your preview";
+                              : tool.id === "fill-form" ? "Filling PDF form"
+                                : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
@@ -665,6 +758,9 @@ function realResultMeta(result) {
   }
   if (result.kind === "pdf-to-text") {
     return `${result.extractedPages} page${result.extractedPages === 1 ? "" : "s"} · ${result.wordCount.toLocaleString()} words · ${result.charCount.toLocaleString()} chars`;
+  }
+  if (result.kind === "fill-form") {
+    return `${result.filledCount} field${result.filledCount === 1 ? "" : "s"} filled · ${result.flattened ? "Flattened" : "Editable"} · ${pages}`;
   }
   if (result.multiFile) return `${result.outputs.length} PDFs · ${pages} in total`;
   return `1 PDF · ${pages}`;
@@ -692,7 +788,8 @@ export function resultScreen(state) {
                 : result.kind === "page-numbers" ? `Added page numbers to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                   : result.kind === "add-watermark" ? `Added watermark to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                     : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
-                      : "Your PDF pages were updated locally.";
+                      : result.kind === "fill-form" ? (result.flattened ? "Form fields were filled and flattened into the page." : "Form fields were filled and remain editable.")
+                        : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
   const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
   const textPreview = real && result.kind === "pdf-to-text"

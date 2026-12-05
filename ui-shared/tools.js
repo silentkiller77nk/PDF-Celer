@@ -73,7 +73,7 @@ const definitions = [
   ["page-numbers", "Page Numbers", "edit"],
   ["stamps", "Stamps", "edit", "soon"],
   ["comments", "Comments", "edit", "soon"],
-  ["fill-form", "Fill Form", "sign", "soon"],
+  ["fill-form", "Fill Form", "sign"],
   ["add-signature", "Add Signature", "sign", "soon"],
   ["protect-with-password", "Protect with Password", "security", "soon"],
   ["unlock-pdf", "Unlock PDF", "security", "soon"],
