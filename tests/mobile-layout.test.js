@@ -80,8 +80,8 @@ test("mobile Viewer keeps Edit in the top bar and omits the duplicate toolbar bu
   assert.match(componentsSource, /state\.screen === "viewer" \? `<button class="button button-primary"[^`]*data-screen="editor"/);
 });
 
-test("the mobile Viewer hides the floating action button above fixed page controls", () => {
-  assert.match(componentsSource, /const mobileActions = state\.screen === "viewer" \? "" :/);
+test("the mobile Viewer and Editor hide the floating action button above fixed page controls", () => {
+  assert.match(componentsSource, /const mobileActions = state\.screen === "viewer" \|\| state\.screen === "editor" \? "" :/);
 });
 
 test("the mobile Files screen renders recent files or an empty state", () => {

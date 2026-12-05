@@ -507,6 +507,7 @@ function stepCopy(tool, step) {
     if (tool.id === "pdf-to-text") return "Choose the PDF you want to extract text from.";
     if (tool.id === "text-to-pdf") return "Type or paste English or Tamil text, or import a .txt file.";
     if (tool.id === "fill-form") return "Choose a PDF with fillable AcroForm fields.";
+    if (tool.id === "open-in-editor") return "Choose the PDF you want to add text, marks, highlights, drawings, or images to.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
@@ -530,7 +531,24 @@ function stepCopy(tool, step) {
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
 const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", "fill-form", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", "fill-form", "open-in-editor", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+
+function fillableFieldCount(state) {
+  return (state.formFields ?? []).filter((field) => !field.readOnly).length;
+}
+
+function fillFormEditorBridge(state) {
+  if (state.activeTool !== "fill-form" || state.toolBusy) return "";
+  const entry = (state.files ?? []).find((file) => !file.status || file.status === "ready");
+  if (!entry || fillableFieldCount(state) > 0) return "";
+  return `<div class="panel" style="padding:16px;margin:14px 0">
+    <strong>No fillable form fields found in this PDF.</strong>
+    <p class="muted" style="margin:6px 0 14px">${state.formHasXfa
+      ? "This PDF uses XFA forms, which are not supported. You can still add text and marks on top of the pages."
+      : "Scanned PDFs and flat documents do not contain fillable AcroForm fields. You can add text and marks on top of the pages instead."}</p>
+    <button class="button button-primary" type="button" data-action="open-fill-editor">${icon("pen")}Open in Editor to fill manually</button>
+  </div>`;
+}
 
 function stampPreview(state, toolId) {
   if (!STAMP_TOOLS.has(toolId)) return "";
@@ -614,6 +632,9 @@ export function isWorkflowActionDisabled(state) {
   const readyFiles = files.filter((file) => !file.status || file.status === "ready");
   if (state.step === 1) {
     if (state.activeTool === "merge") return readyFiles.length < 2;
+    if (state.activeTool === "fill-form" && readyFiles.length > 0) {
+      return fillableFieldCount(state) === 0;
+    }
     return readyFiles.length === 0;
   }
   if (!readyFiles.length) return true;
@@ -628,7 +649,7 @@ export function isWorkflowActionDisabled(state) {
   }
   if (state.activeTool === "insert-blank-page") return false;
   if (state.activeTool === "fill-form") {
-    return (state.formFields ?? []).filter((f) => !f.readOnly).length === 0;
+    return fillableFieldCount(state) === 0;
   }
   if (state.activeTool === "add-watermark" && !String(state.watermarkText ?? "CONFIDENTIAL").trim()) {
     return true;
@@ -653,7 +674,7 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "open-in-editor" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
@@ -686,7 +707,8 @@ export function toolScreen(state) {
           ? `<div class="empty-state" style="border:0;padding:24px 10px"><strong>${emptyTitle}</strong><p>${emptyCopy}</p></div>`
           : fileRows(state)}
       </div>
-      <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>`;
+      <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>
+      ${fillFormEditorBridge(state)}`;
   const step2Body = tool.id === "text-to-pdf"
     ? `${textToPdfEditor(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
     : tool.id === "fill-form"

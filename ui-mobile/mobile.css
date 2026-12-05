@@ -67,6 +67,20 @@
   .editor-properties[hidden] { display: none; }
   .editor-tools { flex-wrap: nowrap; margin: 10px -16px; padding: 4px 16px; overflow-x: auto; }
   .editor-tools .button { flex: 0 0 auto; }
+  .editor-toolbar { flex-wrap: nowrap; margin: 0 -16px 10px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; }
+  .editor-toolbar::-webkit-scrollbar { display: none; }
+  .editor-toolbar .button, .editor-pager .button { flex: 0 0 auto; min-height: 46px; }
+  .editor-pager { gap: 6px; }
+  .editor-pager-gap { flex-basis: 100%; height: 0; }
+  .editor-desk { margin: 10px -16px; padding: 12px; border-radius: 0; }
+  .editor-footer { position: sticky; z-index: 7; bottom: calc(64px + env(safe-area-inset-bottom, 0px)); padding: 10px 0 6px; background: var(--surface); }
+  .editor-footer .button { width: 100%; }
+  .editor-text-entry { position: fixed; z-index: 11; left: 12px; right: 12px; top: auto; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); width: auto; }
+  .editor-text-actions .button { flex: 1; }
+  .editor-selection-bar { top: auto; bottom: 74px; left: 8px; right: 8px; width: auto; max-width: none; transform: none; gap: 8px; padding: 8px 10px; }
+  .editor-selection-bar .editor-swatches { order: 3; width: 100%; overflow-x: auto; }
+  .editor-selection-bar .button { min-height: 44px; }
+  .editor-size-stepper .button { min-width: 44px; min-height: 44px; }
   .page-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .page-card { min-height: 164px; }
   .scan-frame { min-height: 46vh; margin: 12px 0; }

@@ -66,7 +66,7 @@ export function topbar(state) {
       ${renderIconButton("theme", state.theme === "dark" ? "Switch to light theme" : "Switch to dark theme", state.theme === "dark" ? "sun" : "moon")}
       ${openButton}
       ${state.screen === "viewer" ? `<button class="button button-primary" type="button" data-screen="editor">${icon("pen")}<span class="button-label">Edit</span></button>` : ""}
-      ${state.screen === "editor" ? `<button class="button button-primary" type="button" data-action="save-editor">${icon("check")}<span class="button-label">Save</span></button>` : ""}
+      ${state.screen === "editor" ? `<button class="button button-primary" type="button" data-action="save-editor" ${(state.editorAnnotations?.length ?? 0) > 0 && !state.editorSaving ? "" : "disabled"}>${icon("check")}<span class="button-label">Save</span></button>` : ""}
     </div>
   </header>`;
 }
@@ -75,7 +75,7 @@ export function mobileNavigation(state) {
   if (state.layout !== "mobile") return "";
   const entries = [["home", "Home", "home"], ["tools", "Tools", "grid"], ["files", "Files", "file"], ["settings", "Settings", "settings"]];
   const current = ["viewer", "editor", "pages", "tool", "processing", "result", "scan"].includes(state.screen) ? "" : state.screen;
-  const mobileActions = state.screen === "viewer" ? "" : `
+  const mobileActions = state.screen === "viewer" || state.screen === "editor" ? "" : `
     <button class="mobile-plus" type="button" data-action="toggle-plus" aria-label="Open, create, or scan">${icon(state.plusMenu ? "close" : "plus")}</button>
     <div class="mobile-plus-menu" ${state.plusMenu ? "" : "hidden"}>
       <button class="button button-secondary" type="button" data-action="open-file">${icon("file")} Open file</button>
@@ -104,7 +104,7 @@ export function modal(state) {
     return `<div class="modal-backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><h2 id="dialog-title">This file is large</h2><p>This file is large and may be slow on this device. This sample warning does not open or process a real file.</p><div class="button-row" style="justify-content:flex-end"><button class="button button-quiet" data-action="close-dialog">Cancel</button><button class="button button-primary" data-action="continue-large-file">Continue</button></div></section></div>`;
   }
   if (state.dialog === "unsaved") {
-    return `<div class="modal-backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><h2 id="dialog-title">Discard unsaved changes?</h2><p>Your demo annotations haven't been saved.</p><div class="button-row" style="justify-content:flex-end"><button class="button button-quiet" data-action="keep-editing">Keep editing</button><button class="button button-danger" data-action="discard-unsaved">Discard changes</button></div></section></div>`;
+    return `<div class="modal-backdrop"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><h2 id="dialog-title">Discard unsaved changes?</h2><p>Your edits have not been saved into a new PDF yet.</p><div class="button-row" style="justify-content:flex-end"><button class="button button-quiet" data-action="keep-editing">Keep editing</button><button class="button button-danger" data-action="discard-unsaved">Discard changes</button></div></section></div>`;
   }
   return "";
 }

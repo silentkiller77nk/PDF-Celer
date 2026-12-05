@@ -24,7 +24,7 @@ test("the tool catalog contains every specified tool and marks v1 exclusions as 
   const expectedReady = [
     "Merge", "Split", "Rotate Pages", "Reorder Pages", "Delete Pages",
     "Extract Pages", "Insert Blank Page", "PDF to Image", "PDF to Text",
-    "Image to PDF", "Text to PDF", "Add Watermark", "Header and Footer",
+    "Image to PDF", "Text to PDF", "Open in Editor", "Add Watermark", "Header and Footer",
     "Page Numbers", "Fill Form"
   ];
   assert.deepEqual(tools.filter((tool) => tool.status !== "soon").map((tool) => tool.name), expectedReady);

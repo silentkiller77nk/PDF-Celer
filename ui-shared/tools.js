@@ -67,7 +67,7 @@ const definitions = [
   ["text-to-pdf", "Text to PDF", "convert-to"],
   ["word-to-pdf", "Word to PDF", "convert-to", "soon"],
   ["excel-to-pdf", "Excel to PDF", "convert-to", "soon"],
-  ["open-in-editor", "Open in Editor", "edit", "soon"],
+  ["open-in-editor", "Open in Editor", "edit"],
   ["add-watermark", "Add Watermark", "edit"],
   ["header-and-footer", "Header and Footer", "edit"],
   ["page-numbers", "Page Numbers", "edit"],

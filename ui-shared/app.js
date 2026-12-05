@@ -35,6 +35,13 @@ import { createZip } from "./pdf/zip.js";
 import { destroyPagePickerSession, syncPagePicker } from "./components/page-picker.js";
 import { validatePageRange } from "./components/page-range.js";
 import { cancelViewerPassword, submitViewerPassword, syncViewer } from "./screens/viewer.js";
+import {
+  nudgeSelectedEditorAnnotation,
+  resetEditorState,
+  saveEditorDocument,
+  syncEditor,
+  undoEditorAnnotation
+} from "./screens/editor.js";
 import { storage } from "./storage.js";
 import { render as renderView } from "./router/render.js";
 
@@ -51,6 +58,23 @@ const state = Object.assign(createInitialState(), {
   page: 1,
   zoom: 100,
   editorTool: "Select",
+  editorFile: null,
+  editorBaseName: "",
+  editorLoading: false,
+  editorSaving: false,
+  editorPage: 1,
+  editorPageCount: 0,
+  editorZoom: 100,
+  editorAnnotations: [],
+  editorHistory: [],
+  editorSelectedId: null,
+  editorChanged: false,
+  editorError: "",
+  editorFontSize: 16,
+  editorToolColors: {},
+  editorAutoFontSize: null,
+  editorStrokeWidth: 2.5,
+  pendingScreen: null,
   fileName: "Quarterly report.pdf",
   outputName: "Quarterly report - compressed.pdf",
   searchPanel: false,
@@ -144,6 +168,14 @@ const render = () => {
     onError: (message) => {
       state.errorMessage = message;
       setScreen("error");
+    }
+  });
+  syncEditor(state, {
+    render,
+    toast: showToast,
+    onError: (message) => {
+      state.editorError = message;
+      showToast(message);
     }
   });
   syncPagePicker(state);
@@ -333,6 +365,28 @@ function openPdfFile(file) {
   state.pdfPasswordRequired = false;
   state.pdfPasswordError = "";
   setScreen("viewer");
+}
+
+function currentPdfFile() {
+  return state.pdfFile ?? state.files?.find((file) => file?.file)?.file ?? null;
+}
+
+function openEditorWithFile(file, { tool = "Select" } = {}) {
+  if (!file) return false;
+  resetEditorState(state);
+  state.editorFile = file;
+  state.editorBaseName = String(file.name || "Document").replace(/\.pdf$/i, "");
+  state.editorPage = 1;
+  state.editorPageCount = 0;
+  state.editorZoom = 100;
+  state.editorTool = tool;
+  state.editorError = "";
+  state.editorSaving = false;
+  state.editorLoading = false;
+  state.fileName = file.name;
+  state.pdfFile = file;
+  setScreen("editor");
+  return true;
 }
 
 function setScreen(screen) {
@@ -1058,6 +1112,7 @@ function backWorkflow() {
     || state.activeTool === "pdf-to-text"
     || state.activeTool === "text-to-pdf"
     || state.activeTool === "fill-form"
+    || state.activeTool === "open-in-editor"
     || PAGE_TOOLS.has(state.activeTool)
     || STAMP_TOOLS.has(state.activeTool)
   ) {
@@ -1092,7 +1147,13 @@ app.addEventListener("click", async (event) => {
       render();
       return;
     }
-    if (screen === "editor") state.editorChanged = false;
+    if (screen === "editor" && state.screen !== "editor") {
+      const file = currentPdfFile();
+      if (file) {
+        openEditorWithFile(file, { tool: state.editorTool === "Text" ? "Text" : "Select" });
+        return;
+      }
+    }
     setScreen(screen);
     return;
   }
@@ -1130,12 +1191,6 @@ app.addEventListener("click", async (event) => {
       state.theme = value;
       storage.set("theme", value);
     } else state[setting] = value;
-    render();
-    return;
-  }
-  if (button.dataset.editorTool) {
-    state.editorTool = button.dataset.editorTool;
-    state.editorChanged = true;
     render();
     return;
   }
@@ -1236,7 +1291,7 @@ app.addEventListener("click", async (event) => {
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split" || state.activeTool === "pdf-to-text" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      if (state.activeTool === "split" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
@@ -1345,6 +1400,19 @@ app.addEventListener("click", async (event) => {
       showToast("Scan export is a UI preview");
       break;
     case "next-step":
+      if (state.activeTool === "open-in-editor") {
+        const entry = state.files.find((file) => file?.file && (!file.status || file.status === "ready"));
+        if (!entry?.file) {
+          showToast("Choose a PDF first");
+          break;
+        }
+        openEditorWithFile(entry.file, { tool: "Select" });
+        break;
+      }
+      if (state.activeTool === "fill-form" && (state.formFields ?? []).filter((field) => !field.readOnly).length === 0) {
+        showToast("No fillable form fields found. Open it in the Editor instead.");
+        break;
+      }
       if (state.activeTool === "merge") {
         if (!state.files.some((file) => !file.status || file.status === "ready")) {
           showToast("Add at least one readable PDF to merge");
@@ -1422,9 +1490,7 @@ app.addEventListener("click", async (event) => {
       }
       break;
     case "save-editor":
-      state.editorChanged = false;
-      showToast("Editor preview only — no file saved");
-      render();
+      await saveEditorDocument(state, { render, toast: showToast });
       break;
     case "share-result":
       await runPlatform(() => shareFile({ name: state.outputName }), () => "Share preview ready");
@@ -1432,10 +1498,33 @@ app.addEventListener("click", async (event) => {
     case "share-recent":
       await runPlatform(() => shareFile({ name: state.fileName }), () => "Share preview ready");
       break;
-    case "open-editor":
-      state.editorChanged = false;
-      setScreen("editor");
+    case "open-editor": {
+      const file = currentPdfFile();
+      if (file) openEditorWithFile(file, { tool: "Select" });
+      else {
+        state.editorFile = null;
+        setScreen("editor");
+      }
       break;
+    }
+    case "open-fill-editor": {
+      const entry = state.files.find((file) => file?.file && (!file.status || file.status === "ready"));
+      if (!entry?.file) {
+        showToast("Choose a PDF first");
+        break;
+      }
+      openEditorWithFile(entry.file, { tool: "Text" });
+      break;
+    }
+    case "open-editor-file": {
+      const file = await openFile("application/pdf,.pdf");
+      if (!file) {
+        showToast("No file selected");
+        break;
+      }
+      openEditorWithFile(file, { tool: "Select" });
+      break;
+    }
     case "cancel-password":
       if (state.screen === "tool" && state.activeTool === "pdf-to-image") {
         destroyPdfToImageSession();
@@ -1520,7 +1609,7 @@ app.addEventListener("click", async (event) => {
       break;
     case "discard-unsaved": {
       const screen = state.pendingScreen ?? "home";
-      state.editorChanged = false;
+      resetEditorState(state);
       state.pendingScreen = null;
       setScreen(screen);
       break;
@@ -1558,16 +1647,6 @@ app.addEventListener("click", async (event) => {
       break;
     case "zoom-out":
       state.zoom = Math.max(50, state.zoom - 10);
-      render();
-      break;
-    case "select-object":
-      state.objectSelected = !state.objectSelected;
-      state.editorChanged = true;
-      render();
-      break;
-    case "delete-object":
-      state.objectSelected = false;
-      state.editorChanged = true;
       render();
       break;
     case "toggle-plus":
@@ -1849,6 +1928,26 @@ app.addEventListener("dragend", () => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (state.screen !== "editor") return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  if (target && target.closest?.("input, textarea, select, [contenteditable]")) return;
+  const deltas = {
+    ArrowLeft: [-1, 0],
+    ArrowRight: [1, 0],
+    ArrowUp: [0, 1],
+    ArrowDown: [0, -1]
+  };
+  const delta = deltas[event.key];
+  if (!delta || !state.editorSelectedId) return;
+  event.preventDefault();
+  const step = event.shiftKey ? 5 : 1;
+  if (nudgeSelectedEditorAnnotation(state, delta[0] * step, delta[1] * step)) {
+    syncEditor(state, { render, toast: showToast });
+  }
+});
+
+document.addEventListener("keydown", (event) => {
   if (!(event.ctrlKey || event.metaKey)) return;
   const key = event.key.toLowerCase();
   if (key === "o") {
@@ -1868,7 +1967,8 @@ document.addEventListener("keydown", (event) => {
   }
   if (key === "z" && state.screen === "editor") {
     event.preventDefault();
-    showToast("Undo preview");
+    const removed = undoEditorAnnotation(state);
+    if (removed) render();
   }
   if (key === "p") {
     event.preventDefault();
