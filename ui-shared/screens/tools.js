@@ -300,6 +300,47 @@ function headerFooterOptions(state) {
     </label>`;
 }
 
+function pdfToTextOptions(state) {
+  const pageCount = state.files.find((f) => !f.status || f.status === "ready")?.pages ?? 1;
+  return `${renderPageRangeField({
+      label: "Page range",
+      toolId: "pdf-to-text",
+      value: state.pageRange ?? "all",
+      pageCount,
+      placeholder: "all or 1-3, 5"
+    })}
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">
+      <input type="checkbox" data-toggle="includePageHeaders" ${state.includePageHeaders !== false ? "checked" : ""}> Include page headers (--- Page N ---)
+    </label>`;
+}
+
+function textToPdfOptions(state) {
+  const pageSize = state.textPdfPageSize ?? "a4";
+  const fontSize = Number(state.textPdfFontSize ?? 12);
+  const margin = state.textPdfMargin ?? "normal";
+  return `<div class="field"><label for="text-pdf-title">Filename / Title (optional)</label><input id="text-pdf-title" class="text-input" value="${escapeHtml(state.textPdfTitle ?? "")}" data-input="text-pdf-title" placeholder="document"></div>
+    <div class="field"><span class="field-title">Page size</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="textPdfPageSize:a4" aria-pressed="${pageSize === "a4"}">A4</button>
+        <button class="choice" type="button" data-setting="textPdfPageSize:letter" aria-pressed="${pageSize === "letter"}">Letter</button>
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Font size</span>
+      <div class="choice-row">
+        ${[10, 12, 14, 16].map((val) =>
+          `<button class="choice" type="button" data-setting="textPdfFontSize:${val}" aria-pressed="${fontSize === val}">${val} pt</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Margins</span>
+      <div class="choice-row">
+        ${[["normal", "Normal"], ["narrow", "Narrow"], ["wide", "Wide"]].map(([val, label]) =>
+          `<button class="choice" type="button" data-setting="textPdfMargin:${val}" aria-pressed="${margin === val}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
@@ -314,6 +355,8 @@ export function workflowOptions(state) {
   if (id === "page-numbers") return pageNumbersOptions(state);
   if (id === "add-watermark") return watermarkOptions(state);
   if (id === "header-and-footer") return headerFooterOptions(state);
+  if (id === "pdf-to-text") return pdfToTextOptions(state);
+  if (id === "text-to-pdf") return textToPdfOptions(state);
   if (id === "compress") {
     return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
   }
@@ -377,6 +420,8 @@ function stepCopy(tool, step) {
     if (tool.id === "page-numbers") return "Choose the PDF you want to add page numbers to.";
     if (tool.id === "add-watermark") return "Choose the PDF you want to add a watermark to.";
     if (tool.id === "header-and-footer") return "Choose the PDF you want to add headers and footers to.";
+    if (tool.id === "pdf-to-text") return "Choose the PDF you want to extract text from.";
+    if (tool.id === "text-to-pdf") return "Type or paste English or Tamil text, or import a .txt file.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
@@ -391,12 +436,15 @@ function stepCopy(tool, step) {
   if (tool.id === "page-numbers") return "Choose position, format, and page range.";
   if (tool.id === "add-watermark") return "Set watermark text, style, and page range.";
   if (tool.id === "header-and-footer") return "Set header and footer text, tokens, and page range.";
+  if (tool.id === "pdf-to-text") return "Choose page range and header options.";
+  if (tool.id === "text-to-pdf") return "Choose page size, font size, margins, and optional title.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
 
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", ...PAGE_TOOLS, ...STAMP_TOOLS]);
+const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function stampPreview(state, toolId) {
   if (!STAMP_TOOLS.has(toolId)) return "";
@@ -451,8 +499,31 @@ function pagePickerForTool(state, toolId) {
   return renderPagePicker(state, { mode: "multi" });
 }
 
+function textToPdfBytesCount(text) {
+  return new TextEncoder().encode(String(text ?? "")).byteLength;
+}
+
+function textToPdfEditor(state) {
+  const body = state.textPdfBody ?? "";
+  const byteLen = textToPdfBytesCount(body);
+  const overLimit = byteLen > 500 * 1024;
+  const charCount = body.length;
+  return `<div class="field" style="margin:14px 0">
+      <label for="text-pdf-body">Document text</label>
+      <textarea id="text-pdf-body" class="text-input" rows="10" data-input="text-pdf-body" placeholder="Type or paste English or Tamil text here…" style="width:100%;resize:vertical;font-family:inherit;line-height:1.5">${escapeHtml(body)}</textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;gap:8px;flex-wrap:wrap">
+        <button class="button button-secondary" type="button" data-action="import-text-file">${icon("file")}Import .txt file</button>
+        <small class="muted" ${overLimit ? 'style="color:var(--danger)"' : ""}>${charCount.toLocaleString()} chars · ${formatFileSize(byteLen)}${overLimit ? " (exceeds 500 KB limit)" : ""}</small>
+      </div>
+    </div>`;
+}
+
 export function isWorkflowActionDisabled(state) {
   if (state.toolBusy) return true;
+  if (state.activeTool === "text-to-pdf") {
+    const body = String(state.textPdfBody ?? "");
+    return !body.trim() || textToPdfBytesCount(body) > 500 * 1024;
+  }
   const files = state.files ?? [];
   const readyFiles = files.filter((file) => !file.status || file.status === "ready");
   if (state.step === 1) {
@@ -493,11 +564,13 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
-        : realTool ? "Create files" : "Create preview";
+        : tool.id === "pdf-to-text" ? "Extract Text"
+          : tool.id === "text-to-pdf" ? "Create PDF"
+            : realTool ? "Create files" : "Create preview";
   const addLabel = tool.id === "merge" ? "Add PDFs"
     : singlePdf ? "Choose PDF"
       : tool.id === "image-to-pdf" ? "Add images"
@@ -506,7 +579,7 @@ export function toolScreen(state) {
   const emptyCopy = tool.id === "image-to-pdf"
     ? "Your images are processed locally and never uploaded."
     : "Your files are processed locally and never uploaded.";
-  const sideStep2Copy = tool.id === "pdf-to-image"
+  const sideStep2Copy = tool.id === "pdf-to-image" || tool.id === "pdf-to-text"
     ? "Everything runs in your browser with PDF.js."
     : "Everything runs in your browser with pdf-lib.";
   const passwordPrompt = state.pdfPasswordRequired ? `<div class="modal-backdrop"><form class="dialog" data-viewer-password-form role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
@@ -516,20 +589,25 @@ export function toolScreen(state) {
     ${state.pdfPasswordError ? `<p style="color:var(--danger);margin:0 0 12px">${escapeHtml(state.pdfPasswordError)}</p>` : ""}
     <div class="button-row" style="justify-content:flex-end"><button class="button button-quiet" type="button" data-action="cancel-password">Cancel</button><button class="button button-primary" type="submit">Unlock PDF</button></div>
   </form></div>` : "";
+  const step1Body = tool.id === "text-to-pdf"
+    ? textToPdfEditor(state)
+    : `<div class="panel" style="padding:0 12px;margin:17px 0">
+        ${state.files.length === 0 && realTool
+          ? `<div class="empty-state" style="border:0;padding:24px 10px"><strong>${emptyTitle}</strong><p>${emptyCopy}</p></div>`
+          : fileRows(state)}
+      </div>
+      <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>`;
+  const step2Body = tool.id === "text-to-pdf"
+    ? `${textToPdfEditor(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
+    : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
   return `<section class="tool-flow screen-enter">
     <button class="back-link" type="button" data-action="back-workflow">${icon("back")} All tools</button>
     <h1 class="page-heading">${escapeHtml(tool.name)}</h1>${stepper(state)}
     <div class="flow-layout">
       <div class="panel flow-main">
-        <h2 class="flow-title">${step === 1 ? (singlePdf ? "Choose a PDF" : "Add files") : "Options"}</h2>
+        <h2 class="flow-title">${step === 1 ? (tool.id === "text-to-pdf" ? "Enter text" : singlePdf ? "Choose a PDF" : "Add files") : "Options"}</h2>
         <p class="muted">${stepCopy(tool, step)}</p>
-        ${step === 1 ? `<div class="panel" style="padding:0 12px;margin:17px 0">
-            ${state.files.length === 0 && realTool
-              ? `<div class="empty-state" style="border:0;padding:24px 10px"><strong>${emptyTitle}</strong><p>${emptyCopy}</p></div>`
-              : fileRows(state)}
-          </div>
-          <button class="button button-secondary" type="button" data-action="add-file" ${state.toolBusy ? "disabled" : ""}>${icon("plus")}${state.toolBusy ? "Reading files…" : addLabel}</button>`
-          : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`}
+        ${step === 1 ? step1Body : step2Body}
         ${state.toolError ? `<p class="muted" style="color:var(--danger);margin:12px 0 0">${escapeHtml(state.toolError)}</p>` : ""}
         <div class="flow-actions">
           <button class="button button-quiet" type="button" data-action="${step === 1 ? "back-workflow" : "previous-step"}">${step === 1 ? "Cancel" : "Back"}</button>
@@ -559,7 +637,9 @@ export function processingScreen(state) {
                     : tool.id === "page-numbers" ? "Adding page numbers"
                       : tool.id === "add-watermark" ? "Adding watermark"
                         : tool.id === "header-and-footer" ? "Adding header and footer"
-                          : "Preparing your preview";
+                          : tool.id === "pdf-to-text" ? "Extracting text"
+                            : tool.id === "text-to-pdf" ? "Creating your PDF"
+                              : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
@@ -583,30 +663,52 @@ function realResultMeta(result) {
   if (result.kind === "pdf-to-image") {
     return `${result.pageCount} ${result.format} image${result.pageCount === 1 ? "" : "s"}${result.multiFile ? " in ZIP" : ""}`;
   }
+  if (result.kind === "pdf-to-text") {
+    return `${result.extractedPages} page${result.extractedPages === 1 ? "" : "s"} · ${result.wordCount.toLocaleString()} words · ${result.charCount.toLocaleString()} chars`;
+  }
   if (result.multiFile) return `${result.outputs.length} PDFs · ${pages} in total`;
   return `1 PDF · ${pages}`;
 }
+
+const PREVIEW_CHAR_LIMIT = 50_000;
 
 export function resultScreen(state) {
   const result = state.result;
   const real = Boolean(result?.bytes);
   const title = !real ? "Your preview is ready"
     : result.kind === "merge" ? "Your merged PDF is ready"
-      : result.kind === "image-to-pdf" ? "Your PDF is ready"
+      : result.kind === "image-to-pdf" || result.kind === "text-to-pdf" ? "Your PDF is ready"
         : result.kind === "pdf-to-image" ? (result.multiFile ? "Your images are ready" : "Your image is ready")
-          : result.kind === "split" ? "Your split files are ready"
-            : "Your updated PDF is ready";
+          : result.kind === "pdf-to-text" ? "Your extracted text is ready"
+            : result.kind === "split" ? "Your split files are ready"
+              : "Your updated PDF is ready";
   const subtitle = !real ? "This is a fake success result. No PDF was changed."
     : result.kind === "merge" ? "Pages were copied in file order."
       : result.kind === "image-to-pdf" ? "Images were combined into a PDF locally."
-        : result.kind === "pdf-to-image" ? "Pages were rendered locally to images."
-          : result.kind === "split" ? "The requested pages were saved as new PDFs."
-            : result.kind === "page-numbers" ? `Added page numbers to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
-              : result.kind === "add-watermark" ? `Added watermark to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
-                : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
-                  : "Your PDF pages were updated locally.";
+        : result.kind === "text-to-pdf" ? "Text was formatted into a PDF locally."
+          : result.kind === "pdf-to-image" ? "Pages were rendered locally to images."
+            : result.kind === "pdf-to-text" ? "Text was extracted locally from your PDF."
+              : result.kind === "split" ? "The requested pages were saved as new PDFs."
+                : result.kind === "page-numbers" ? `Added page numbers to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+                  : result.kind === "add-watermark" ? `Added watermark to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+                    : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+                      : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
   const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
+  const textPreview = real && result.kind === "pdf-to-text"
+    ? (() => {
+        const full = result.text ?? "";
+        const truncated = full.length > PREVIEW_CHAR_LIMIT;
+        const shown = truncated ? full.slice(0, PREVIEW_CHAR_LIMIT) : full;
+        return `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+              <strong>Text preview</strong>
+              ${truncated ? '<small class="muted">Truncated to 50,000 chars</small>' : ""}
+            </div>
+            <pre data-text-preview style="margin:0;max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:12px/1.5 var(--font-mono);color:var(--text)">${escapeHtml(shown)}</pre>
+          </div>`;
+      })()
+    : "";
   const scaleNote = real && result.clampedPages?.length
     ? `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
         <strong>Scale adjusted for memory safety</strong>
@@ -630,11 +732,12 @@ export function resultScreen(state) {
     <p class="eyebrow">${real ? "Done" : "Demo complete"}</p><h1 class="page-heading" style="font-size:27px;margin:0">${title}</h1>
     ${stepper(state)}<p class="muted">${subtitle}</p>
     <div class="result-file">${icon(result?.kind === "pdf-to-image" ? "image" : "file", "tint-orange")}<span class="file-row-copy"><strong>${escapeHtml(name)}</strong><small>${meta}</small></span></div>
-    ${scaleNote}${failures}${outputs}
+    ${scaleNote}${failures}${outputs}${textPreview}
     <div class="result-actions">
-      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}Save</button>
+      ${real && result.kind === "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="copy-text">${icon("file")}Copy text</button>` : ""}
+      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : "Save"}</button>
       ${real ? "" : `<button class="button button-secondary" type="button" data-action="share-result">${icon("arrow")}Share</button>`}
-      ${real && !result.multiFile && result.kind !== "pdf-to-image" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
+      ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
       <button class="button button-quiet" type="button" data-action="do-another">Do another</button>
     </div>
   </section>`;

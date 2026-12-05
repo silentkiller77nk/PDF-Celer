@@ -38,6 +38,11 @@ const STAMP_TOOLS = new Set([
   "header-and-footer"
 ]);
 
+const TEXT_TOOLS = new Set([
+  "pdf-to-text",
+  "text-to-pdf"
+]);
+
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
   if (!tool || tool.status === "soon") return state;
@@ -46,7 +51,8 @@ export function openTool(state, toolId) {
     || toolId === "image-to-pdf"
     || toolId === "pdf-to-image"
     || PAGE_TOOLS.has(toolId)
-    || STAMP_TOOLS.has(toolId);
+    || STAMP_TOOLS.has(toolId)
+    || TEXT_TOOLS.has(toolId);
   return {
     ...state,
     screen: "tool",
@@ -62,7 +68,8 @@ export function openTool(state, toolId) {
           pageRange: ""
         }
       : {}),
-    ...(STAMP_TOOLS.has(toolId) ? { pageRange: "all" } : {}),
+    ...(STAMP_TOOLS.has(toolId) || toolId === "pdf-to-text" ? { pageRange: "all" } : {}),
+    ...(toolId === "text-to-pdf" ? { textPdfBody: "", textPdfTitle: "" } : {}),
     ...(usesRealFiles ? { files: [] } : {})
   };
 }

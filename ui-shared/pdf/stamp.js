@@ -90,6 +90,8 @@ function isTamilCodePoint(cp) {
   return cp >= 0x0B80 && cp <= 0x0BFF;
 }
 
+const FORMAT_CHARACTER = /\p{Cf}/u;
+
 function canWinAnsiEncode(helvetica, text) {
   try {
     helvetica.encodeText(text);
@@ -105,67 +107,120 @@ function hasGlyph(font, cp) {
   return inner.hasGlyphForCodePoint(cp);
 }
 
-async function prepareFontPlan(pdfDoc, strings) {
+export async function prepareFontPlan(pdfDoc, strings) {
   const { StandardFonts } = await loadPdfLib();
   const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
   const nonEmpty = strings.filter((s) => typeof s === "string" && s.length > 0);
-  const allWinAnsi = nonEmpty.every((s) => canWinAnsiEncode(helvetica, s));
+  const splitHelveticaRuns = (text) => {
+    const clean = String(text ?? "").replace(/\p{Cf}/gu, "");
+    return clean ? [{ text: clean, font: helvetica }] : [];
+  };
+
+  let needsTamil = false;
+  let needsUnicodeFont = false;
+  let allWinAnsi = true;
+
+  for (const s of nonEmpty) {
+    for (const ch of s) {
+      if (/\s/u.test(ch) || FORMAT_CHARACTER.test(ch)) continue;
+      const cp = ch.codePointAt(0);
+      if (isTamilCodePoint(cp)) {
+        needsTamil = true;
+        allWinAnsi = false;
+        continue;
+      }
+      if (canWinAnsiEncode(helvetica, ch)) continue;
+      needsUnicodeFont = true;
+      allWinAnsi = false;
+    }
+  }
 
   if (allWinAnsi) {
     return {
       isWinAnsi: true,
-      splitRuns: (text) => (text ? [{ text, font: helvetica }] : [])
+      splitRuns: splitHelveticaRuns
     };
   }
 
   const fontkit = await loadFontkit();
   pdfDoc.registerFontkit(fontkit);
 
-  let needsTamil = false;
-  let needsLatin = false;
-  for (const s of nonEmpty) {
-    for (const ch of s) {
-      const cp = ch.codePointAt(0);
-      if (isTamilCodePoint(cp)) needsTamil = true;
-      else needsLatin = true;
-    }
-  }
-
-  const latinFont = needsLatin
-    ? await pdfDoc.embedFont(await fetchFontBytes("NotoSans-Regular.ttf"), { subset: true })
+  // pdf-lib 1.17.1 + @pdf-lib/fontkit 1.1.1 corrupts the glyf/loca tables when
+  // subsetting the large NotoSans-Regular font. Affected glyphs keep their
+  // advance width but lose their outline, so PDF.js renders blank gaps while
+  // text extraction still succeeds. Embedding the complete font avoids the
+  // corruption. The much smaller NotoSansTamil font subsets cleanly, so Tamil
+  // keeps the smaller subset embed.
+  const unicodeFont = needsUnicodeFont
+    ? await pdfDoc.embedFont(await fetchFontBytes("NotoSans-Regular.ttf"), { subset: false })
     : null;
   const tamilFont = needsTamil
     ? await pdfDoc.embedFont(await fetchFontBytes("NotoSansTamil-Regular.ttf"), { subset: true })
     : null;
 
   const unsupported = new Set();
+  const fontCache = new Map();
+
   const pickFontForChar = (ch) => {
     const cp = ch.codePointAt(0);
-    if (isTamilCodePoint(cp)) {
-      if (tamilFont && hasGlyph(tamilFont, cp)) return tamilFont;
-      if (latinFont && hasGlyph(latinFont, cp)) return latinFont;
-    } else {
-      if (latinFont && hasGlyph(latinFont, cp)) return latinFont;
-      if (tamilFont && hasGlyph(tamilFont, cp)) return tamilFont;
+    if (fontCache.has(cp)) return fontCache.get(cp);
+
+    let font = null;
+    if (/\s/u.test(ch)) {
+      font = helvetica;
+    } else if (isTamilCodePoint(cp)) {
+      if (tamilFont && hasGlyph(tamilFont, cp)) font = tamilFont;
+      else if (unicodeFont && hasGlyph(unicodeFont, cp)) font = unicodeFont;
+    } else if (canWinAnsiEncode(helvetica, ch)) {
+      font = helvetica;
+    } else if (unicodeFont && hasGlyph(unicodeFont, cp)) {
+      font = unicodeFont;
+    } else if (tamilFont && hasGlyph(tamilFont, cp)) {
+      font = tamilFont;
     }
-    if (/\s/.test(ch)) return latinFont || tamilFont;
-    unsupported.add(ch);
-    return null;
+
+    if (!font) unsupported.add(ch);
+    fontCache.set(cp, font);
+    return font;
   };
 
   for (const s of nonEmpty) {
-    for (const ch of s) pickFontForChar(ch);
+    for (const ch of s) {
+      if (FORMAT_CHARACTER.test(ch)) continue;
+      pickFontForChar(ch);
+    }
   }
 
   if (unsupported.size > 0) {
     const list = Array.from(unsupported).slice(0, 6).map((c) => `"${c}"`).join(", ");
-    throw new Error(`Unsupported character(s): ${list}. Only Latin and Tamil text are supported.`);
+    const error = new Error(`Unsupported character(s): ${list}. Only Latin and Tamil text are supported.`);
+    error.unsupportedCharacters = Array.from(unsupported);
+    throw error;
   }
 
   const splitRuns = (text) => {
     if (!text) return [];
+    const chars = Array.from(text);
     const runs = [];
-    for (const ch of text) {
+    for (let i = 0; i < chars.length; i += 1) {
+      const ch = chars[i];
+      if (FORMAT_CHARACTER.test(ch)) {
+        const last = runs[runs.length - 1];
+        if (last && last.font !== helvetica) {
+          last.text += ch;
+          continue;
+        }
+        // A leading joiner belongs to the next visible run so complex-script
+        // shaping keeps the joiner next to its cluster.
+        let nextFont = null;
+        for (let j = i + 1; j < chars.length; j += 1) {
+          if (FORMAT_CHARACTER.test(chars[j])) continue;
+          nextFont = pickFontForChar(chars[j]);
+          break;
+        }
+        if (nextFont && nextFont !== helvetica) runs.push({ text: ch, font: nextFont });
+        continue;
+      }
       const font = pickFontForChar(ch);
       const last = runs[runs.length - 1];
       if (last && last.font === font) last.text += ch;
@@ -177,7 +232,7 @@ async function prepareFontPlan(pdfDoc, strings) {
   return { isWinAnsi: false, splitRuns };
 }
 
-function measureRuns(runs, size) {
+export function measureRuns(runs, size) {
   let width = 0;
   for (const run of runs) {
     width += run.font.widthOfTextAtSize(run.text, size);

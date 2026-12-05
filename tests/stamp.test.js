@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { PDFDocument, degrees } from "pdf-lib";
+import { PDFDocument, PDFRawStream, decodePDFRawStream, degrees } from "pdf-lib";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import {
   addHeaderFooter,
@@ -46,6 +46,24 @@ async function extractTextItems(pdfBytes, pageNumber) {
   } finally {
     await task.destroy().catch(() => {});
   }
+}
+
+async function embeddedSfntStreams(pdfBytes) {
+  const doc = await PDFDocument.load(new Uint8Array(pdfBytes));
+  const streams = [];
+  for (const [, object] of doc.context.enumerateIndirectObjects()) {
+    if (!(object instanceof PDFRawStream)) continue;
+    let decoded;
+    try {
+      decoded = decodePDFRawStream(object).decode();
+    } catch {
+      continue;
+    }
+    if (decoded.length < 4) continue;
+    const tag = String.fromCharCode(decoded[0], decoded[1], decoded[2], decoded[3]);
+    if (tag === "\u0000\u0001\u0000\u0000" || tag === "true" || tag === "OTTO") streams.push(decoded);
+  }
+  return streams;
 }
 
 test("viewerToPdfPoint maps upright viewer coordinates across 0/90/180/270 rotations and CropBox origin", () => {
@@ -164,6 +182,74 @@ test("Unicode font strategy supports Tamil, mixed English + Tamil, and rejects u
     addWatermark({ bytes, text: "Hello 🚀" }),
     /Unsupported character.*🚀/i
   );
+});
+
+test("addWatermark renders English + Tamil text intact on every page", async () => {
+  const bytes = await makePdf(12);
+  const res = await addWatermark({
+    bytes,
+    text: "CONFIDENTIAL தமிழ் இரகசியம்",
+    fontSize: 18,
+    rotation: 0,
+    opacity: 100
+  });
+  assert.equal(res.stampedCount, 12);
+
+  for (const pageNumber of [1, 6, 12]) {
+    const page = await extractTextItems(res.bytes, pageNumber);
+    const combined = page.items.map((item) => item.str).join("");
+    assert.match(combined, /CONFIDENTIAL/);
+    assert.match(combined, /தமிழ்/);
+    assert.match(combined, /இரகசியம்/);
+  }
+
+  // English + Tamil must not pull in the full 2 MB NotoSans-Regular font.
+  const fonts = await embeddedSfntStreams(res.bytes);
+  assert.ok(fonts.length >= 1, "expected the Tamil font to be embedded");
+  assert.ok(
+    fonts.every((font) => font.length < 500_000),
+    "English + Tamil watermark should use Helvetica and the Tamil subset"
+  );
+});
+
+test("addHeaderFooter preserves English, math, and Tamil text across pages", async () => {
+  const bytes = await makePdf(6);
+  const res = await addHeaderFooter({
+    bytes,
+    headerCenter: "Logarithms Σ தமிழ்",
+    footerLeft: "BUSINESS MATHEMATICS",
+    footerRight: "{page}/{pages}"
+  });
+
+  const allText = [];
+  for (let pageNumber = 1; pageNumber <= 6; pageNumber += 1) {
+    const page = await extractTextItems(res.bytes, pageNumber);
+    allText.push(page.items.map((item) => item.str).join(""));
+  }
+  const combined = allText.join("\n");
+  assert.match(combined, /BUSINESS MATHEMATICS/);
+  assert.match(combined, /Logarithms/);
+  assert.match(combined, /தமிழ்/);
+  assert.match(combined, /6\/6/);
+
+  // Math glyphs need the full NotoSans embed; subsetting it drops outlines.
+  const fonts = await embeddedSfntStreams(res.bytes);
+  assert.ok(
+    fonts.some((font) => font.length > 500_000),
+    "expected the full NotoSans-Regular font to be embedded for math glyphs"
+  );
+});
+
+test("English-only stamps stay on Helvetica without embedding a custom font", async () => {
+  const bytes = await makePdf(4);
+  const res = await addWatermark({ bytes, text: "CONFIDENTIAL", fontSize: 36 });
+  assert.equal(res.stampedCount, 4);
+  const fonts = await embeddedSfntStreams(res.bytes);
+  assert.equal(fonts.length, 0);
+  assert.ok(res.bytes.length < 50 * 1024, `expected a compact stamp PDF, got ${res.bytes.length} bytes`);
+
+  const page = await extractTextItems(res.bytes, 1);
+  assert.match(page.items.map((item) => item.str).join(""), /CONFIDENTIAL/);
 });
 
 test("addPageNumbers handles 245-page PDF", async () => {

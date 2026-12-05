@@ -6,6 +6,7 @@ import {
   isStandaloneMode,
   openFile,
   pickMultipleFiles,
+  pickTextFile,
   registerLaunchFileConsumer,
   saveFile,
   shareFile
@@ -25,8 +26,10 @@ import {
   rotatePdfPages
 } from "./pdf/page-tools.js";
 import { openPdfForImages, parsePdfToImageRange, renderPdfPagesToImages } from "./pdf/pdf-to-image.js";
+import { extractPdfText } from "./pdf/pdf-to-text.js";
 import { everyPageRanges, parsePageRanges, splitPdf } from "./pdf/split.js";
 import { addHeaderFooter, addPageNumbers, addWatermark } from "./pdf/stamp.js";
+import { createPdfFromText } from "./pdf/text-to-pdf.js";
 import { createZip } from "./pdf/zip.js";
 import { destroyPagePickerSession, syncPagePicker } from "./components/page-picker.js";
 import { validatePageRange } from "./components/page-range.js";
@@ -95,6 +98,12 @@ const state = Object.assign(createInitialState(), {
   hfFooterRight: "",
   hfFontSize: 10,
   hfMargin: 28,
+  includePageHeaders: true,
+  textPdfBody: "",
+  textPdfTitle: "",
+  textPdfPageSize: "a4",
+  textPdfFontSize: 12,
+  textPdfMargin: "normal",
   toolError: "",
   toolBusy: false,
   result: null,
@@ -169,6 +178,20 @@ async function addToolFiles(files, { replace = false } = {}) {
   const entries = [];
   try {
     for (const file of files) {
+      if (file.size === 0) {
+        entries.push({
+          name: file.name,
+          size: formatFileSize(0),
+          pages: 0,
+          file,
+          status: "corrupt",
+          error: "This file is empty (0 bytes)."
+        });
+        continue;
+      }
+      if (file.size > 50 * 1024 * 1024) {
+        showToast("Large file (>50 MB) — processing may take a moment");
+      }
       const inspection = await inspectPdfFile(file);
       entries.push(toolFileEntry(file, inspection));
     }
@@ -736,9 +759,126 @@ async function runStampTool(runId) {
   render();
 }
 
+async function runPdfToText(runId, signal) {
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await extractPdfText({
+      bytes,
+      pageRange: state.pageRange ?? "all",
+      includePageHeaders: state.includePageHeaders !== false,
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not extract text from this PDF.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "pdf-to-text",
+    name: `${base} - text.txt`,
+    ...outcome,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
+async function runTextToPdf(runId, signal) {
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let outcome;
+  try {
+    outcome = await createPdfFromText({
+      text: state.textPdfBody ?? "",
+      pageSize: state.textPdfPageSize ?? "a4",
+      fontSize: Number(state.textPdfFontSize ?? 12),
+      margin: state.textPdfMargin ?? "normal",
+      title: state.textPdfTitle ?? "",
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not create PDF from text.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const rawTitle = String(state.textPdfTitle ?? "").trim().replace(/\.pdf$/i, "");
+  const fileName = `${rawTitle || "document"}.pdf`;
+  state.result = {
+    kind: "text-to-pdf",
+    name: fileName,
+    bytes: outcome.bytes,
+    size: outcome.size,
+    pageCount: outcome.pageCount,
+    wordCount: outcome.wordCount,
+    charCount: outcome.charCount,
+    failures: []
+  };
+  state.outputName = fileName;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  render();
+}
+
 function startProcessing() {
   const toolId = state.activeTool;
-  if (toolId === "merge" || toolId === "split" || toolId === "image-to-pdf" || toolId === "pdf-to-image" || PAGE_TOOLS.has(toolId) || STAMP_TOOLS.has(toolId)) {
+  if (
+    toolId === "merge"
+    || toolId === "split"
+    || toolId === "image-to-pdf"
+    || toolId === "pdf-to-image"
+    || toolId === "pdf-to-text"
+    || toolId === "text-to-pdf"
+    || PAGE_TOOLS.has(toolId)
+    || STAMP_TOOLS.has(toolId)
+  ) {
     const runId = Symbol("processing");
     const controller = new AbortController();
     state.processingRun = runId;
@@ -753,8 +893,10 @@ function startProcessing() {
       : toolId === "split" ? runSplit(runId)
         : toolId === "image-to-pdf" ? runImageToPdf(runId, controller.signal)
           : toolId === "pdf-to-image" ? runPdfToImage(runId, controller.signal)
-            : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
-              : runPageTool(runId);
+            : toolId === "pdf-to-text" ? runPdfToText(runId, controller.signal)
+              : toolId === "text-to-pdf" ? runTextToPdf(runId, controller.signal)
+                : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
+                  : runPageTool(runId);
     job.catch((error) => {
       if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
@@ -784,8 +926,19 @@ function startProcessing() {
 }
 
 function backWorkflow() {
-  if (state.activeTool === "merge" || state.activeTool === "split" || state.activeTool === "image-to-pdf" || state.activeTool === "pdf-to-image" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+  if (
+    state.activeTool === "merge"
+    || state.activeTool === "split"
+    || state.activeTool === "image-to-pdf"
+    || state.activeTool === "pdf-to-image"
+    || state.activeTool === "pdf-to-text"
+    || state.activeTool === "text-to-pdf"
+    || PAGE_TOOLS.has(state.activeTool)
+    || STAMP_TOOLS.has(state.activeTool)
+  ) {
     state.files = [];
+    state.textPdfBody = "";
+    state.textPdfTitle = "";
     state.toolError = "";
     state.result = null;
     state.pdfPasswordRequired = false;
@@ -954,7 +1107,7 @@ app.addEventListener("click", async (event) => {
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      if (state.activeTool === "split" || state.activeTool === "pdf-to-text" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
@@ -963,7 +1116,7 @@ app.addEventListener("click", async (event) => {
         state.pickerSelected = [];
         state.pickerActivePage = 1;
         state.reorderOrder = null;
-        state.pageRange = STAMP_TOOLS.has(state.activeTool) ? "all" : "";
+        state.pageRange = STAMP_TOOLS.has(state.activeTool) || state.activeTool === "pdf-to-text" ? "all" : "";
         showToast(await addToolFiles([file], { replace: true }));
         break;
       }
@@ -990,8 +1143,39 @@ app.addEventListener("click", async (event) => {
         return "File added";
       });
       break;
+    case "import-text-file": {
+      const file = await pickTextFile();
+      if (!file) {
+        showToast("No file selected");
+        break;
+      }
+      if (file.size > 500 * 1024) {
+        state.toolError = "This text file exceeds the 500 KB limit. Please shorten it before creating a PDF.";
+        showToast("Text exceeds 500 KB limit");
+      } else {
+        state.toolError = "";
+      }
+      state.textPdfBody = await file.text();
+      if (!String(state.textPdfTitle ?? "").trim()) {
+        state.textPdfTitle = file.name.replace(/\.txt$/i, "");
+      }
+      render();
+      showToast(`Imported ${file.name}`);
+      break;
+    }
+    case "copy-text":
+      if (state.result?.text) {
+        try {
+          await navigator.clipboard.writeText(state.result.text);
+          showToast("Copied text to clipboard");
+        } catch {
+          showToast("Clipboard access unavailable");
+        }
+      }
+      break;
     case "create-new":
-      showToast("Text to PDF is coming soon");
+      Object.assign(state, openTool(state, "text-to-pdf"));
+      render();
       break;
     case "start-scan":
       state.scanStep = "camera";
@@ -1028,7 +1212,13 @@ app.addEventListener("click", async (event) => {
           showToast("Add at least one readable PDF to merge");
           break;
         }
-      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "text-to-pdf") {
+        if (!String(state.textPdfBody ?? "").trim()) {
+          showToast("Enter or import some text first");
+          break;
+        }
+        state.toolError = "";
+      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -1374,17 +1564,21 @@ app.addEventListener("input", (event) => {
       "hf-footer-center": ["hfFooterCenter", (v) => v],
       "hf-footer-right": ["hfFooterRight", (v) => v],
       "hf-font-size": ["hfFontSize", (v) => Math.min(36, Math.max(6, Number(v) || 10))],
-      "hf-margin": ["hfMargin", (v) => Math.max(4, Number(v) || 28)]
+      "hf-margin": ["hfMargin", (v) => Math.max(4, Number(v) || 28)],
+      "text-pdf-body": ["textPdfBody", (v) => v],
+      "text-pdf-title": ["textPdfTitle", (v) => v]
     };
     const mapping = keyMap[field.dataset.input];
     if (mapping) {
       const [stateKey, transform] = mapping;
       state[stateKey] = transform(field.value);
+      if (field.dataset.input === "text-pdf-body") state.toolError = "";
       const inputType = field.dataset.input;
-      const cursor = field.type === "text" ? field.selectionStart : null;
+      const isTextLike = field.type === "text" || field.tagName === "TEXTAREA";
+      const cursor = isTextLike ? field.selectionStart : null;
       render();
       const replacement = app.querySelector(`[data-input="${inputType}"]`);
-      if (replacement && field.type === "text") {
+      if (replacement && isTextLike) {
         replacement.focus();
         if (cursor !== null) replacement.setSelectionRange(cursor, cursor);
       }
@@ -1396,6 +1590,10 @@ app.addEventListener("change", (event) => {
   if (event.target.dataset.change === "format") state.format = event.target.value;
   if (event.target.dataset.toggle === "skipFirstPage") {
     state.skipFirstPage = event.target.checked;
+    render();
+  }
+  if (event.target.dataset.toggle === "includePageHeaders") {
+    state.includePageHeaders = event.target.checked;
     render();
   }
 });

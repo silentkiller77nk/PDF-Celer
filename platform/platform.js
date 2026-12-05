@@ -58,6 +58,10 @@ export function pickMultipleFiles(accept) {
   return pickFiles(true, accept);
 }
 
+export function pickTextFile() {
+  return pickFiles(false, "text/plain,.txt");
+}
+
 const isBinary = (value) => value instanceof Blob
   || value instanceof ArrayBuffer
   || ArrayBuffer.isView(value);
@@ -66,6 +70,7 @@ function mimeForName(name) {
   if (/\.zip$/i.test(name)) return "application/zip";
   if (/\.png$/i.test(name)) return "image/png";
   if (/\.jpe?g$/i.test(name)) return "image/jpeg";
+  if (/\.txt$/i.test(name)) return "text/plain;charset=utf-8";
   return "application/pdf";
 }
 
