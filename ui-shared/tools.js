@@ -74,7 +74,7 @@ const definitions = [
   ["stamps", "Stamps", "edit", "soon"],
   ["comments", "Comments", "edit", "soon"],
   ["fill-form", "Fill Form", "sign"],
-  ["add-signature", "Add Signature", "sign", "soon"],
+  ["add-signature", "Add Signature", "sign"],
   ["protect-with-password", "Protect with Password", "security", "soon"],
   ["unlock-pdf", "Unlock PDF", "security", "soon"],
   ["scan-document-to-pdf", "Scan Document to PDF", "scan", "soon"],

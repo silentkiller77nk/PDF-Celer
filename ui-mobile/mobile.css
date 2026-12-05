@@ -83,6 +83,15 @@
   .editor-size-stepper .button { min-width: 44px; min-height: 44px; }
   .page-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .page-card { min-height: 164px; }
+  .signature-workspace { margin: 12px 0; }
+  .signature-create, .signature-placement-panel { padding: 12px; }
+  .signature-type-preview { font-size: 28px; }
+  .signature-stage-wrap { margin: 0 -6px; }
+  .signature-selection { align-items: stretch; }
+  .signature-selection-actions { width: 100%; }
+  .signature-selection-actions .button { flex: 1; }
+  .signature-list-select { flex-wrap: wrap; }
+  .signature-preview { background-size: 12px 12px; background-position: 0 0, 6px 6px; }
   .scan-frame { min-height: 46vh; margin: 12px 0; }
   .scan-paper { width: 76%; height: 230px; }
   .mobile-nav { position: fixed; z-index: 10; right: 0; bottom: 0; left: 0; display: grid; grid-template-columns: repeat(4, 1fr); min-height: 64px; padding-bottom: env(safe-area-inset-bottom, 0); border-top: 1px solid var(--border); background: var(--surface); }

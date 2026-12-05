@@ -52,6 +52,7 @@ export function openTool(state, toolId) {
     || toolId === "pdf-to-image"
     || toolId === "fill-form"
     || toolId === "open-in-editor"
+    || toolId === "add-signature"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
     || TEXT_TOOLS.has(toolId);

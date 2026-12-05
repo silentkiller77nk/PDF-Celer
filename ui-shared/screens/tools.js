@@ -5,6 +5,7 @@ import { formatFileSize } from "../format.js";
 import { activeTool, escapeHtml, renderIconButton, toolIcon } from "../components.js";
 import { renderPagePicker } from "../components/page-picker.js";
 import { pageRangeForState, renderPageRangeField } from "../components/page-range.js";
+import { signatureWorkspace } from "./signature.js";
 
 const filters = [
   ["all", "All"], ["organize", "Organize"], ["convert", "Convert"],
@@ -441,6 +442,9 @@ export function workflowOptions(state) {
   if (id === "pdf-to-text") return pdfToTextOptions(state);
   if (id === "text-to-pdf") return textToPdfOptions(state);
   if (id === "fill-form") return fillFormOptions(state);
+  if (id === "add-signature") {
+    return `<p class="muted">Create a signature, then click the PDF page to place it. Drag to move it and use the corner handle or the − / + buttons to resize.</p>`;
+  }
   if (id === "compress") {
     return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
   }
@@ -456,7 +460,7 @@ export function workflowOptions(state) {
   if (id === "protect-with-password") {
     return `<div class="field"><label for="password-demo">Password</label><input id="password-demo" class="text-input" type="password" placeholder="Demo only — not applied"></div>`;
   }
-  if (id === "fill-form" || id === "add-signature") {
+  if (id === "fill-form") {
     return `<div class="field"><span class="field-title">Preview options</span><label><input type="checkbox" checked> Keep original layout</label><label><input type="checkbox"> Add a date</label></div>`;
   }
   return `<div class="field"><span class="field-title">Output</span><select><option>Save as a new PDF</option><option>Replace current file</option></select></div>
@@ -507,6 +511,7 @@ function stepCopy(tool, step) {
     if (tool.id === "pdf-to-text") return "Choose the PDF you want to extract text from.";
     if (tool.id === "text-to-pdf") return "Type or paste English or Tamil text, or import a .txt file.";
     if (tool.id === "fill-form") return "Choose a PDF with fillable AcroForm fields.";
+    if (tool.id === "add-signature") return "Choose the PDF you want to sign.";
     if (tool.id === "open-in-editor") return "Choose the PDF you want to add text, marks, highlights, drawings, or images to.";
     return "Choose the files for this demo workflow.";
   }
@@ -525,13 +530,14 @@ function stepCopy(tool, step) {
   if (tool.id === "pdf-to-text") return "Choose page range and header options.";
   if (tool.id === "text-to-pdf") return "Choose page size, font size, margins, and optional title.";
   if (tool.id === "fill-form") return "Fill in the form fields and choose whether to flatten.";
+  if (tool.id === "add-signature") return "Create a signature, then click the page to place it.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
 
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
 const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", "fill-form", "open-in-editor", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", "fill-form", "open-in-editor", "add-signature", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function fillableFieldCount(state) {
   return (state.formFields ?? []).filter((field) => !field.readOnly).length;
@@ -651,6 +657,9 @@ export function isWorkflowActionDisabled(state) {
   if (state.activeTool === "fill-form") {
     return fillableFieldCount(state) === 0;
   }
+  if (state.activeTool === "add-signature") {
+    return (state.signaturePlacements ?? []).length === 0;
+  }
   if (state.activeTool === "add-watermark" && !String(state.watermarkText ?? "CONFIDENTIAL").trim()) {
     return true;
   }
@@ -674,14 +683,15 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "open-in-editor" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "open-in-editor" || tool.id === "add-signature" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
         : tool.id === "pdf-to-text" ? "Extract Text"
           : tool.id === "text-to-pdf" ? "Create PDF"
             : tool.id === "fill-form" ? "Save Filled PDF"
-              : realTool ? "Create files" : "Create preview";
+              : tool.id === "add-signature" ? "Save Signed PDF"
+                : realTool ? "Create files" : "Create preview";
   const addLabel = tool.id === "merge" ? "Add PDFs"
     : singlePdf ? "Choose PDF"
       : tool.id === "image-to-pdf" ? "Add images"
@@ -713,7 +723,9 @@ export function toolScreen(state) {
     ? `${textToPdfEditor(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
     : tool.id === "fill-form"
       ? `${fillFormFieldsView(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
-      : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
+      : tool.id === "add-signature"
+        ? `${signatureWorkspace(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
+        : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
   return `<section class="tool-flow screen-enter">
     <button class="back-link" type="button" data-action="back-workflow">${icon("back")} All tools</button>
     <h1 class="page-heading">${escapeHtml(tool.name)}</h1>${stepper(state)}
@@ -754,7 +766,8 @@ export function processingScreen(state) {
                           : tool.id === "pdf-to-text" ? "Extracting text"
                             : tool.id === "text-to-pdf" ? "Creating your PDF"
                               : tool.id === "fill-form" ? "Filling PDF form"
-                                : "Preparing your preview";
+                                : tool.id === "add-signature" ? "Placing your signature"
+                                  : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
@@ -784,6 +797,9 @@ function realResultMeta(result) {
   if (result.kind === "fill-form") {
     return `${result.filledCount} field${result.filledCount === 1 ? "" : "s"} filled · ${result.flattened ? "Flattened" : "Editable"} · ${pages}`;
   }
+  if (result.kind === "add-signature") {
+    return `${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} placed · ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"} signed`;
+  }
   if (result.multiFile) return `${result.outputs.length} PDFs · ${pages} in total`;
   return `1 PDF · ${pages}`;
 }
@@ -799,7 +815,8 @@ export function resultScreen(state) {
         : result.kind === "pdf-to-image" ? (result.multiFile ? "Your images are ready" : "Your image is ready")
           : result.kind === "pdf-to-text" ? "Your extracted text is ready"
             : result.kind === "split" ? "Your split files are ready"
-              : "Your updated PDF is ready";
+              : result.kind === "add-signature" ? "Your signed PDF is ready"
+                : "Your updated PDF is ready";
   const subtitle = !real ? "This is a fake success result. No PDF was changed."
     : result.kind === "merge" ? "Pages were copied in file order."
       : result.kind === "image-to-pdf" ? "Images were combined into a PDF locally."
@@ -811,7 +828,8 @@ export function resultScreen(state) {
                   : result.kind === "add-watermark" ? `Added watermark to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                     : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                       : result.kind === "fill-form" ? (result.flattened ? "Form fields were filled and flattened into the page." : "Form fields were filled and remain editable.")
-                        : "Your PDF pages were updated locally.";
+                        : result.kind === "add-signature" ? `Placed ${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} on ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"}.`
+                          : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
   const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
   const textPreview = real && result.kind === "pdf-to-text"
@@ -854,7 +872,7 @@ export function resultScreen(state) {
     ${scaleNote}${failures}${outputs}${textPreview}
     <div class="result-actions">
       ${real && result.kind === "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="copy-text">${icon("file")}Copy text</button>` : ""}
-      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : "Save"}</button>
+      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : real && result.kind === "add-signature" ? "Save Signed PDF" : "Save"}</button>
       ${real ? "" : `<button class="button button-secondary" type="button" data-action="share-result">${icon("arrow")}Share</button>`}
       ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
       <button class="button button-quiet" type="button" data-action="do-another">Do another</button>

@@ -30,6 +30,7 @@ import { openPdfForImages, parsePdfToImageRange, renderPdfPagesToImages } from "
 import { extractPdfText } from "./pdf/pdf-to-text.js";
 import { everyPageRanges, parsePageRanges, splitPdf } from "./pdf/split.js";
 import { addHeaderFooter, addPageNumbers, addWatermark } from "./pdf/stamp.js";
+import { applySignatures } from "./pdf/signature.js";
 import { createPdfFromText } from "./pdf/text-to-pdf.js";
 import { createZip } from "./pdf/zip.js";
 import { destroyPagePickerSession, syncPagePicker } from "./components/page-picker.js";
@@ -42,6 +43,7 @@ import {
   syncEditor,
   undoEditorAnnotation
 } from "./screens/editor.js";
+import { resetSignatureState, syncSignature } from "./screens/signature.js";
 import { storage } from "./storage.js";
 import { render as renderView } from "./router/render.js";
 
@@ -179,6 +181,10 @@ const render = () => {
     }
   });
   syncPagePicker(state);
+  syncSignature(state, {
+    render,
+    toast: showToast
+  });
 };
 
 function showToast(message) {
@@ -983,6 +989,43 @@ async function addFillFormFile(file) {
   }
 }
 
+async function addSignatureFile(file) {
+  if (!file) return "No file selected";
+  resetSignatureState(state);
+  state.toolBusy = true;
+  state.toolError = "";
+  render();
+
+  try {
+    if (file.size === 0) {
+      const message = "This file is empty (0 bytes).";
+      state.files = [{ name: file.name, size: formatFileSize(0), pages: 0, file, status: "corrupt", error: message }];
+      state.toolError = `${file.name}: ${message}`;
+      return "Could not open PDF";
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      showToast("Large file (>50 MB) — processing may take a moment");
+    }
+    const inspection = await inspectPdfFile(file);
+    state.files = [toolFileEntry(file, inspection)];
+    if (inspection.status !== "ready") {
+      state.toolError = `${file.name}: ${inspection.error}`;
+      return "Could not open PDF";
+    }
+    state.signaturePageCount = inspection.pages;
+    state.signaturePage = 1;
+    return "PDF loaded";
+  } catch (error) {
+    const message = error?.message || "This file is corrupt or not a PDF.";
+    state.files = [{ name: file.name, size: formatFileSize(file.size), pages: 0, file, status: "corrupt", error: message }];
+    state.toolError = `${file.name}: ${message}`;
+    return "Could not open PDF";
+  } finally {
+    state.toolBusy = false;
+    render();
+  }
+}
+
 async function runFillForm(runId, signal) {
   const entry = state.files.find((file) => !file.status || file.status === "ready");
   if (!entry?.file) throw new Error("Choose a PDF first.");
@@ -1043,6 +1086,75 @@ async function runFillForm(runId, signal) {
   render();
 }
 
+async function runSignature(runId, signal) {
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+  const placements = state.signaturePlacements ?? [];
+  if (!placements.length) throw new Error("Place at least one signature before saving.");
+  const signatures = new Map((state.signatures ?? []).map((signature) => [signature.id, signature]));
+  const mapped = placements.map((placement) => {
+    const signature = signatures.get(placement.signatureId);
+    if (!signature) throw new Error("A placed signature is missing. Remove it and place it again.");
+    return {
+      page: placement.page,
+      x: placement.x,
+      y: placement.y,
+      width: placement.width,
+      height: placement.height,
+      imageId: signature.id,
+      bytes: signature.bytes
+    };
+  });
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await applySignatures({ bytes, placements: mapped, signal, onProgress });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not add the signature to this PDF.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "add-signature",
+    name: `${base} - signed.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    signaturesPlaced: outcome.signaturesPlaced,
+    pagesSigned: outcome.pagesSigned,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  resetSignatureState(state);
+  render();
+}
+
 function startProcessing() {
   const toolId = state.activeTool;
   if (
@@ -1053,6 +1165,7 @@ function startProcessing() {
     || toolId === "pdf-to-text"
     || toolId === "text-to-pdf"
     || toolId === "fill-form"
+    || toolId === "add-signature"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
   ) {
@@ -1073,8 +1186,9 @@ function startProcessing() {
             : toolId === "pdf-to-text" ? runPdfToText(runId, controller.signal)
               : toolId === "text-to-pdf" ? runTextToPdf(runId, controller.signal)
                 : toolId === "fill-form" ? runFillForm(runId, controller.signal)
-                  : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
-                    : runPageTool(runId);
+                  : toolId === "add-signature" ? runSignature(runId, controller.signal)
+                    : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
+                      : runPageTool(runId);
     job.catch((error) => {
       if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
@@ -1113,6 +1227,7 @@ function backWorkflow() {
     || state.activeTool === "text-to-pdf"
     || state.activeTool === "fill-form"
     || state.activeTool === "open-in-editor"
+    || state.activeTool === "add-signature"
     || PAGE_TOOLS.has(state.activeTool)
     || STAMP_TOOLS.has(state.activeTool)
   ) {
@@ -1129,6 +1244,7 @@ function backWorkflow() {
     state.pdfPasswordError = "";
     state.pickerSelected = [];
     state.reorderOrder = null;
+    if (state.activeTool === "add-signature") resetSignatureState(state);
   }
   destroyPdfToImageSession();
   destroyPagePickerSession();
@@ -1161,6 +1277,7 @@ app.addEventListener("click", async (event) => {
     destroyPdfToImageSession();
     state.pdfPasswordRequired = false;
     state.pdfPasswordError = "";
+    if (getTool(button.dataset.tool)?.status !== "soon") resetSignatureState(state);
     const next = openTool(state, button.dataset.tool);
     if (next !== state) {
       Object.assign(state, next);
@@ -1318,6 +1435,15 @@ app.addEventListener("click", async (event) => {
         showToast(await addFillFormFile(file));
         break;
       }
+      if (state.activeTool === "add-signature") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addSignatureFile(file));
+        break;
+      }
       if (state.activeTool === "pdf-to-image") {
         const file = await openFile("application/pdf,.pdf");
         if (!file) {
@@ -1424,7 +1550,7 @@ app.addEventListener("click", async (event) => {
           break;
         }
         state.toolError = "";
-      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "add-signature" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -1538,6 +1664,7 @@ app.addEventListener("click", async (event) => {
       break;
     case "do-another":
       destroyPdfToImageSession();
+      resetSignatureState(state);
       state.pdfPasswordRequired = false;
       state.pdfPasswordError = "";
       Object.assign(state, openTool(state, state.activeTool));
