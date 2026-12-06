@@ -425,6 +425,39 @@ function fillFormFieldsView(state) {
   </div>`;
 }
 
+function compressOptions(state) {
+  const mode = state.compressMode ?? "lossless";
+  const preset = state.compressPreset ?? "balanced";
+  const strong = mode === "strong";
+  return `<div class="field"><span class="field-title">Mode</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="compressMode:lossless" aria-pressed="${!strong}">Lossless</button>
+        <button class="choice" type="button" data-setting="compressMode:strong" aria-pressed="${strong}">Strong</button>
+      </div>
+      <small class="muted">${strong
+        ? "Best for scanned or photo-heavy PDFs. Converts pages to images — text will not be selectable."
+        : "Keeps selectable text &amp; links. Usually saves 0–10%."}</small>
+    </div>
+    ${strong
+      ? `<div class="panel" style="padding:12px 14px;margin:0 0 14px;border-left:3px solid var(--tint-orange, #ff6b3d)">
+          <strong>Strong mode converts every page to a compressed image.</strong>
+          <p class="muted" style="margin:6px 0 0">Text will not be selectable and links are lost. Scanned or photo-heavy PDFs shrink the most.</p>
+        </div>
+        <div class="field"><span class="field-title">Quality</span>
+          <div class="choice-row">
+            ${[["high", "High quality"], ["balanced", "Balanced"], ["smallest", "Smallest"]].map(([value, label]) =>
+              `<button class="choice" type="button" data-setting="compressPreset:${value}" aria-pressed="${preset === value}">${label}</button>`
+            ).join("")}
+          </div>
+          <small class="muted">${[
+            "High quality · ~180 DPI · larger files",
+            "Balanced · ~144 DPI · recommended",
+            "Smallest · ~110 DPI · smallest files"
+          ][["high", "balanced", "smallest"].indexOf(preset)] ?? "Balanced · ~144 DPI · recommended"}</small>
+        </div>`
+      : ""}`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
@@ -446,7 +479,7 @@ export function workflowOptions(state) {
     return `<p class="muted">Create a signature, then click the PDF page to place it. Drag to move it and use the corner handle or the − / + buttons to resize.</p>`;
   }
   if (id === "compress") {
-    return `<div class="field"><span class="field-title">Compression level</span><div class="choice-row">${["Low", "Medium", "High"].map((value) => `<button type="button" class="choice" data-choice="${value}" aria-pressed="${(state.compression ?? "Medium") === value}">${value}</button>`).join("")}</div><small class="muted">Higher compression makes smaller files.</small></div>`;
+    return compressOptions(state);
   }
   if (["extract-pages", "delete-pages", "rotate-pages"].includes(id)) {
     return `<div class="field"><label for="page-range">Page range</label><input id="page-range" class="text-input" value="${escapeHtml(state.pageRange ?? "1-3")}" data-input="page-range" placeholder="e.g. 1-3, 5"></div>`;
@@ -498,6 +531,7 @@ function stepCopy(tool, step) {
   if (step === 1) {
     if (tool.id === "merge") return "Add two or more PDFs. They are merged in the order shown.";
     if (tool.id === "split") return "Choose the PDF you want to split.";
+    if (tool.id === "compress") return "Choose the PDF you want to compress.";
     if (tool.id === "image-to-pdf") return "Add JPG, PNG, or WebP images. They are combined in the order shown.";
     if (tool.id === "pdf-to-image") return "Choose the PDF you want to export as images.";
     if (tool.id === "rotate-pages") return "Choose the PDF whose pages you want to rotate.";
@@ -517,6 +551,7 @@ function stepCopy(tool, step) {
   }
   if (tool.id === "merge") return "Confirm the merge order.";
   if (tool.id === "split") return "Choose a page range or split every page.";
+  if (tool.id === "compress") return "Choose a mode: Lossless keeps text selectable, Strong shrinks scanned or photo-heavy files.";
   if (tool.id === "image-to-pdf") return "Choose page size, orientation, and margins.";
   if (tool.id === "pdf-to-image") return "Choose image format, resolution, and pages.";
   if (tool.id === "rotate-pages") return "Select pages and choose the rotation angle.";
@@ -537,7 +572,7 @@ function stepCopy(tool, step) {
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
 const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
-const REAL_TOOLS = new Set(["merge", "split", "image-to-pdf", "pdf-to-image", "fill-form", "open-in-editor", "add-signature", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "open-in-editor", "add-signature", "scan-document-to-pdf", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function fillableFieldCount(state) {
   return (state.formFields ?? []).filter((field) => !field.readOnly).length;
@@ -671,6 +706,8 @@ export function isWorkflowActionDisabled(state) {
     if (!hasAny) return true;
   }
 
+  if (state.activeTool === "compress") return false;
+
   const validation = pageRangeForState(state);
   if (validation.error || validation.pages.length === 0) return true;
   if ((state.activeTool === "page-numbers" || state.activeTool === "header-and-footer") && state.skipFirstPage) {
@@ -683,10 +720,11 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "open-in-editor" || tool.id === "add-signature" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "open-in-editor" || tool.id === "add-signature" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
+        : tool.id === "compress" ? "Compress PDF"
         : tool.id === "pdf-to-text" ? "Extract Text"
           : tool.id === "text-to-pdf" ? "Create PDF"
             : tool.id === "fill-form" ? "Save Filled PDF"
@@ -702,7 +740,9 @@ export function toolScreen(state) {
     : "Your files are processed locally and never uploaded.";
   const sideStep2Copy = tool.id === "pdf-to-image" || tool.id === "pdf-to-text"
     ? "Everything runs in your browser with PDF.js."
-    : "Everything runs in your browser with pdf-lib.";
+    : tool.id === "compress"
+      ? "Lossless uses pdf-lib; Strong renders pages with PDF.js. Everything stays on this device."
+      : "Everything runs in your browser with pdf-lib.";
   const passwordPrompt = state.pdfPasswordRequired ? `<div class="modal-backdrop"><form class="dialog" data-viewer-password-form role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
     <h2 id="pdf-password-title">Password required</h2>
     <p>This PDF is protected. Enter its password to open it.</p>
@@ -763,11 +803,13 @@ export function processingScreen(state) {
                     : tool.id === "page-numbers" ? "Adding page numbers"
                       : tool.id === "add-watermark" ? "Adding watermark"
                         : tool.id === "header-and-footer" ? "Adding header and footer"
+                          : tool.id === "compress" ? "Compressing your PDF"
                           : tool.id === "pdf-to-text" ? "Extracting text"
                             : tool.id === "text-to-pdf" ? "Creating your PDF"
                               : tool.id === "fill-form" ? "Filling PDF form"
                                 : tool.id === "add-signature" ? "Placing your signature"
-                                  : "Preparing your preview";
+                                  : tool.id === "scan-document-to-pdf" ? "Creating your scanned PDF"
+                                    : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
@@ -788,6 +830,9 @@ function realResultMeta(result) {
   if (result.kind === "image-to-pdf") {
     return `${result.convertedCount} image${result.convertedCount === 1 ? "" : "s"} · ${pages}`;
   }
+  if (result.kind === "scan-document-to-pdf") {
+    return `${result.convertedCount} scanned image${result.convertedCount === 1 ? "" : "s"} · ${pages}`;
+  }
   if (result.kind === "pdf-to-image") {
     return `${result.pageCount} ${result.format} image${result.pageCount === 1 ? "" : "s"}${result.multiFile ? " in ZIP" : ""}`;
   }
@@ -806,19 +851,37 @@ function realResultMeta(result) {
 
 const PREVIEW_CHAR_LIMIT = 50_000;
 
+function compressResultMeta(result) {
+  const before = formatFileSize(result.originalSize);
+  const after = formatFileSize(result.size);
+  const modeLabel = result.mode === "strong" ? "Strong" : "Lossless";
+  if (result.alreadyOptimized) {
+    return `${before} → ${before} · no savings · ${modeLabel} mode`;
+  }
+  const amount = result.savedPercent === 0 && result.savedBytes > 0
+    ? "<1% smaller"
+    : `${result.savedPercent}% smaller`;
+  return `${before} → ${after} · ${amount} · ${modeLabel} mode`;
+}
+
 export function resultScreen(state) {
   const result = state.result;
   const real = Boolean(result?.bytes);
   const title = !real ? "Your preview is ready"
     : result.kind === "merge" ? "Your merged PDF is ready"
+      : result.kind === "compress" ? "Your compressed PDF is ready"
       : result.kind === "image-to-pdf" || result.kind === "text-to-pdf" ? "Your PDF is ready"
         : result.kind === "pdf-to-image" ? (result.multiFile ? "Your images are ready" : "Your image is ready")
           : result.kind === "pdf-to-text" ? "Your extracted text is ready"
             : result.kind === "split" ? "Your split files are ready"
               : result.kind === "add-signature" ? "Your signed PDF is ready"
-                : "Your updated PDF is ready";
+                : result.kind === "scan-document-to-pdf" ? "Your scanned PDF is ready"
+                  : "Your updated PDF is ready";
   const subtitle = !real ? "This is a fake success result. No PDF was changed."
     : result.kind === "merge" ? "Pages were copied in file order."
+      : result.kind === "compress" ? (result.mode === "strong"
+        ? "Pages were converted to compressed images (text is not selectable)."
+        : "Text and links were preserved; the file was re-saved with compressed object streams.")
       : result.kind === "image-to-pdf" ? "Images were combined into a PDF locally."
         : result.kind === "text-to-pdf" ? "Text was formatted into a PDF locally."
           : result.kind === "pdf-to-image" ? "Pages were rendered locally to images."
@@ -829,9 +892,12 @@ export function resultScreen(state) {
                     : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                       : result.kind === "fill-form" ? (result.flattened ? "Form fields were filled and flattened into the page." : "Form fields were filled and remain editable.")
                         : result.kind === "add-signature" ? `Placed ${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} on ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"}.`
-                          : "Your PDF pages were updated locally.";
+                          : result.kind === "scan-document-to-pdf" ? "Scanned pages were cropped, enhanced, and combined into a PDF locally."
+                            : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
-  const meta = real ? `${formatFileSize(result.size)} · ${realResultMeta(result)}` : "2.4 MB → 1.6 MB · Preview result";
+  const meta = real
+    ? (result.kind === "compress" ? compressResultMeta(result) : `${formatFileSize(result.size)} · ${realResultMeta(result)}`)
+    : "2.4 MB → 1.6 MB · Preview result";
   const textPreview = real && result.kind === "pdf-to-text"
     ? (() => {
         const full = result.text ?? "";
@@ -852,6 +918,14 @@ export function resultScreen(state) {
         <p class="muted" style="margin:6px 0 0">Page${result.clampedPages.length === 1 ? "" : "s"} ${escapeHtml(result.clampedPages.join(", "))} exceeded 16 million pixels at the requested resolution, so the scale was lowered automatically.</p>
       </div>`
     : "";
+  const compressNote = real && result.kind === "compress" && result.alreadyOptimized
+    ? `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
+        <strong>No smaller file was possible</strong>
+        <p class="muted" style="margin:6px 0 0">${result.mode === "strong"
+          ? "This PDF could not be made smaller."
+          : "This PDF is already well-optimized. Try Strong mode for scanned or image-heavy files."}</p>
+      </div>`
+    : "";
   const failures = real && result.failures?.length
     ? `<div class="panel" style="padding:12px 14px;margin:0 auto 18px;max-width:560px;text-align:left">
         <strong>Skipped files</strong>
@@ -869,12 +943,12 @@ export function resultScreen(state) {
     <p class="eyebrow">${real ? "Done" : "Demo complete"}</p><h1 class="page-heading" style="font-size:27px;margin:0">${title}</h1>
     ${stepper(state)}<p class="muted">${subtitle}</p>
     <div class="result-file">${icon(result?.kind === "pdf-to-image" ? "image" : "file", "tint-orange")}<span class="file-row-copy"><strong>${escapeHtml(name)}</strong><small>${meta}</small></span></div>
-    ${scaleNote}${failures}${outputs}${textPreview}
+    ${scaleNote}${compressNote}${failures}${outputs}${textPreview}
     <div class="result-actions">
       ${real && result.kind === "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="copy-text">${icon("file")}Copy text</button>` : ""}
       <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : real && result.kind === "add-signature" ? "Save Signed PDF" : "Save"}</button>
       ${real ? "" : `<button class="button button-secondary" type="button" data-action="share-result">${icon("arrow")}Share</button>`}
-      ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
+      ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" && result.kind !== "scan-document-to-pdf" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
       <button class="button button-quiet" type="button" data-action="do-another">Do another</button>
     </div>
   </section>`;

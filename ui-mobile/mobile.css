@@ -104,4 +104,28 @@
   .toast { right: 14px; bottom: calc(64px + 52px + 32px + env(safe-area-inset-bottom, 0px)); left: 14px; text-align: center; }
   .modal-backdrop { align-items: end; padding: 0; }
   .dialog { width: 100%; border-radius: 20px 20px 0 0; padding: 22px 18px calc(22px + env(safe-area-inset-bottom, 0)); }
+
+  /* Scan Document to PDF */
+  .scan-title-row { align-items: center; }
+  .scan-title-count { margin-top: 0; font-size: 11px; }
+  .scan-intro { margin-top: -4px; }
+  .scan-layout { display: block; }
+  .scan-main { padding: 13px; }
+  .scan-sidebar { padding: 14px; margin-top: 12px; }
+  .scan-camera-frame, .scan-video-host { min-height: 0; height: min(44vh, 330px); }
+  .scan-empty-camera { min-height: 0; padding: 20px 14px; }
+  .scan-open-actions { width: 100%; }
+  .scan-open-actions .button { flex: 1 1 100%; }
+  .scan-capture-actions .button { flex: 1; }
+  .scan-review-heading { align-items: stretch; }
+  .scan-review-heading .button { flex: 0 0 auto; }
+  .scan-preview-stage { padding: 8px; }
+  .scan-preview-frame canvas { max-height: 44vh; }
+  .scan-inset-grid { grid-template-columns: 1fr; gap: 6px; }
+  .scan-crop-settings-heading { align-items: flex-start; }
+  .scan-filter-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scan-page-list { max-height: 236px; }
+  .scan-page-actions, .scan-add-row { grid-template-columns: 1fr; }
+  .scan-create-button { position: sticky; bottom: calc(64px + 8px + env(safe-area-inset-bottom, 0px)); z-index: 4; }
+  .scan-privacy { margin-top: 14px; }
 }

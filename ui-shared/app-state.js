@@ -1,4 +1,5 @@
 import { tools } from "./tools.js";
+import { defaultScanFilename } from "./pdf/scan.js";
 
 export { tools };
 
@@ -20,7 +21,15 @@ export function createInitialState() {
     filter: "all",
     files: [{ name: "Quarterly report.pdf", size: "2.4 MB", pages: 12 }],
     selectedPages: [],
-    scanStep: "camera"
+    scanPages: [],
+    scanActivePage: null,
+    scanMode: "capture",
+    scanCameraStatus: "idle",
+    scanCameraError: "",
+    scanError: "",
+    scanBusy: false,
+    scanFilename: defaultScanFilename(),
+    scanPageSize: "fit"
   };
 }
 
@@ -46,8 +55,28 @@ const TEXT_TOOLS = new Set([
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
   if (!tool || tool.status === "soon") return state;
+  if (toolId === "scan-document-to-pdf") {
+    return {
+      ...state,
+      screen: "scan",
+      activeTool: toolId,
+      step: 1,
+      result: null,
+      toolError: "",
+      scanPages: [],
+      scanActivePage: null,
+      scanMode: "capture",
+      scanCameraStatus: "idle",
+      scanCameraError: "",
+      scanError: "",
+      scanBusy: false,
+      scanFilename: defaultScanFilename(),
+      scanPageSize: "fit"
+    };
+  }
   const usesRealFiles = toolId === "merge"
     || toolId === "split"
+    || toolId === "compress"
     || toolId === "image-to-pdf"
     || toolId === "pdf-to-image"
     || toolId === "fill-form"

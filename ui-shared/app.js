@@ -1,7 +1,6 @@
 import { advanceWorkflow, createInitialState, isDeveloperMode, layoutForWidth, openTool } from "./app-state.js";
 import { getTool } from "./components.js";
 import {
-  capturePhoto,
   isIosSafari,
   isStandaloneMode,
   openFile,
@@ -16,7 +15,9 @@ import { formatFileSize } from "./format.js";
 import { inspectPdfFile } from "./pdf/inspect.js";
 import { fillPdfForm, inspectPdfForm } from "./pdf/fill-form.js";
 import { imagesToPdf, inspectImageFile } from "./pdf/image-to-pdf.js";
+import { ensurePdfFilename } from "./pdf/scan.js";
 import { mergePdfs } from "./pdf/merge.js";
+import { compressPdf } from "./pdf/compress.js";
 import {
   deletePdfPages,
   extractPdfPages,
@@ -44,6 +45,12 @@ import {
   undoEditorAnnotation
 } from "./screens/editor.js";
 import { resetSignatureState, syncSignature } from "./screens/signature.js";
+import {
+  createScanEntries,
+  destroyScanSession,
+  stopScanCamera,
+  syncScan
+} from "./screens/scan.js";
 import { storage } from "./storage.js";
 import { render as renderView } from "./router/render.js";
 
@@ -90,6 +97,8 @@ const state = Object.assign(createInitialState(), {
   pdfPasswordError: "",
   pageRange: "1-3",
   splitMode: "range",
+  compressMode: "lossless",
+  compressPreset: "balanced",
   imagePageSize: "fit",
   imageOrientation: "auto",
   imageMargin: "none",
@@ -182,6 +191,10 @@ const render = () => {
   });
   syncPagePicker(state);
   syncSignature(state, {
+    render,
+    toast: showToast
+  });
+  syncScan(state, {
     render,
     toast: showToast
   });
@@ -396,6 +409,14 @@ function openEditorWithFile(file, { tool = "Select" } = {}) {
 }
 
 function setScreen(screen) {
+  const leavingScan = state.screen === "scan" && screen !== "scan";
+  if (leavingScan && screen !== "processing" && screen !== "result" && state.scanPages?.length) {
+    state.pendingScreen = screen;
+    state.dialog = "scan-unsaved";
+    render();
+    return;
+  }
+  if (leavingScan && screen !== "processing") destroyScanSession(state);
   if (screen !== "result") state.result = null;
   if (screen !== "processing") {
     state.processingAbort?.abort();
@@ -523,6 +544,71 @@ async function runSplit(runId) {
   state.screen = "result";
   state.step = 3;
   // The source file bytes are copied into the outputs and the originals are dropped.
+  state.files = [];
+  render();
+}
+
+async function runCompress(runId, signal) {
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const mode = state.compressMode === "strong" ? "strong" : "lossless";
+  const onProgress = ({ currentPage, totalPages }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = totalPages ? Math.round((currentPage / totalPages) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await compressPdf({
+      bytes,
+      name: entry.name,
+      mode,
+      preset: state.compressPreset ?? "balanced",
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not compress this PDF.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "compress",
+    name: `${base} - compressed.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.outputSize,
+    pageCount: outcome.pageCount,
+    originalSize: outcome.originalSize,
+    savedBytes: outcome.savedBytes,
+    savedPercent: outcome.savedPercent,
+    alreadyOptimized: outcome.alreadyOptimized,
+    mode: outcome.mode,
+    preset: outcome.preset,
+    clampedPages: outcome.clampedPages,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
   state.files = [];
   render();
 }
@@ -1155,17 +1241,82 @@ async function runSignature(runId, signal) {
   render();
 }
 
+async function runScan(runId, signal) {
+  const pages = [...(state.scanPages ?? [])];
+  if (!pages.length) throw new Error("Add at least one scanned page.");
+
+  try {
+    const entries = await createScanEntries(pages, {
+      signal,
+      onProgress: ({ done, total }) => {
+        if (state.processingRun !== runId) return;
+        state.progress = total ? Math.round((done / total) * 55) : 0;
+        render();
+      }
+    });
+    if (state.processingRun !== runId) return;
+
+    const outcome = await imagesToPdf(entries, {
+      pageSize: state.scanPageSize ?? "fit",
+      orientation: "auto",
+      margin: "none",
+      signal,
+      onProgress: ({ done, total }) => {
+        if (state.processingRun !== runId) return;
+        state.progress = total ? 55 + Math.round((done / total) * 45) : 55;
+        render();
+      }
+    });
+    if (state.processingRun !== runId) return;
+
+    const name = ensurePdfFilename(state.scanFilename);
+    state.result = {
+      kind: "scan-document-to-pdf",
+      name,
+      bytes: outcome.bytes,
+      size: outcome.bytes.byteLength,
+      pageCount: outcome.pageCount,
+      convertedCount: outcome.convertedCount,
+      failures: outcome.failures
+    };
+    state.outputName = name;
+    state.scanFilename = name;
+    state.progress = 100;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.screen = "result";
+    state.step = 3;
+    destroyScanSession(state);
+    render();
+    if (outcome.failures.length) {
+      showToast(`${outcome.failures.length} page${outcome.failures.length === 1 ? "" : "s"} skipped`);
+    }
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.screen = "scan";
+    state.scanMode = state.scanPages.length ? "review" : "capture";
+    state.scanError = error?.message || "The scanned PDF could not be created.";
+    render();
+    showToast("Scan export failed");
+  }
+}
+
 function startProcessing() {
   const toolId = state.activeTool;
   if (
     toolId === "merge"
     || toolId === "split"
+    || toolId === "compress"
     || toolId === "image-to-pdf"
     || toolId === "pdf-to-image"
     || toolId === "pdf-to-text"
     || toolId === "text-to-pdf"
     || toolId === "fill-form"
     || toolId === "add-signature"
+    || toolId === "scan-document-to-pdf"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
   ) {
@@ -1181,14 +1332,16 @@ function startProcessing() {
 
     const job = toolId === "merge" ? runMerge(runId)
       : toolId === "split" ? runSplit(runId)
+        : toolId === "compress" ? runCompress(runId, controller.signal)
         : toolId === "image-to-pdf" ? runImageToPdf(runId, controller.signal)
           : toolId === "pdf-to-image" ? runPdfToImage(runId, controller.signal)
             : toolId === "pdf-to-text" ? runPdfToText(runId, controller.signal)
               : toolId === "text-to-pdf" ? runTextToPdf(runId, controller.signal)
                 : toolId === "fill-form" ? runFillForm(runId, controller.signal)
                   : toolId === "add-signature" ? runSignature(runId, controller.signal)
-                    : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
-                      : runPageTool(runId);
+                    : toolId === "scan-document-to-pdf" ? runScan(runId, controller.signal)
+                      : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
+                        : runPageTool(runId);
     job.catch((error) => {
       if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
@@ -1221,6 +1374,7 @@ function backWorkflow() {
   if (
     state.activeTool === "merge"
     || state.activeTool === "split"
+    || state.activeTool === "compress"
     || state.activeTool === "image-to-pdf"
     || state.activeTool === "pdf-to-image"
     || state.activeTool === "pdf-to-text"
@@ -1274,6 +1428,13 @@ app.addEventListener("click", async (event) => {
     return;
   }
   if (button.dataset.tool) {
+    if (state.screen === "scan" && state.scanPages?.length && button.dataset.tool !== "scan-document-to-pdf") {
+      state.pendingScreen = "tools";
+      state.dialog = "scan-unsaved";
+      render();
+      return;
+    }
+    if (button.dataset.tool === "scan-document-to-pdf") destroyScanSession(state);
     destroyPdfToImageSession();
     state.pdfPasswordRequired = false;
     state.pdfPasswordError = "";
@@ -1284,6 +1445,8 @@ app.addEventListener("click", async (event) => {
       if (state.activeTool === "merge" || state.activeTool === "split" || state.activeTool === "image-to-pdf" || state.activeTool === "pdf-to-image") {
         state.outputName = "";
         state.pageRange = state.activeTool === "pdf-to-image" ? "all" : (state.pageRange || "1-3");
+      } else if (state.activeTool === "scan-document-to-pdf") {
+        state.outputName = state.scanFilename;
       } else {
         state.fileName = state.fileName || "Sample document.pdf";
         state.outputName = `${state.fileName.replace(/\.pdf$/i, "")} - ${getTool(button.dataset.tool).name.toLowerCase()}.pdf`;
@@ -1332,11 +1495,6 @@ app.addEventListener("click", async (event) => {
     }
     state.selectedPages = [];
     showToast(`${action} preview updated`);
-    return;
-  }
-  if (button.dataset.scanFilter) {
-    state.scanFilter = button.dataset.scanFilter;
-    render();
     return;
   }
   if (button.dataset.pickerPage) {
@@ -1408,7 +1566,7 @@ app.addEventListener("click", async (event) => {
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
@@ -1497,34 +1655,29 @@ app.addEventListener("click", async (event) => {
       render();
       break;
     case "start-scan":
-      state.scanStep = "camera";
-      setScreen("scan");
-      break;
-    case "capture":
-      await runPlatform(capturePhoto, () => {
-        state.scanStep = "crop";
-        state.scanPages = (state.scanPages ?? 0) + 1;
-        render();
-        return "Sample page captured";
-      });
-      break;
-    case "scan-gallery":
-      state.scanStep = "crop";
-      state.scanPages = (state.scanPages ?? 0) + 1;
-      render();
-      showToast("Sample image added");
-      break;
-    case "scan-next":
-      state.scanStep = "filters";
-      render();
-      break;
-    case "scan-back":
-      state.scanStep = "crop";
+      destroyScanSession(state);
+      Object.assign(state, openTool(state, "scan-document-to-pdf"));
       render();
       break;
     case "scan-export":
-      showToast("Scan export is a UI preview");
+      if ((state.scanPages ?? []).length && !state.scanBusy) startProcessing();
       break;
+    case "scan-cancel":
+      setScreen("home");
+      break;
+    case "keep-scan":
+      state.dialog = null;
+      state.pendingScreen = null;
+      render();
+      break;
+    case "discard-scan": {
+      const targetScreen = state.pendingScreen ?? "home";
+      state.pendingScreen = null;
+      state.dialog = null;
+      destroyScanSession(state);
+      setScreen(targetScreen);
+      break;
+    }
     case "next-step":
       if (state.activeTool === "open-in-editor") {
         const entry = state.files.find((file) => file?.file && (!file.status || file.status === "ready"));
@@ -1550,7 +1703,7 @@ app.addEventListener("click", async (event) => {
           break;
         }
         state.toolError = "";
-      } else if (state.activeTool === "split" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "add-signature" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "add-signature" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -1594,6 +1747,13 @@ app.addEventListener("click", async (event) => {
       state.processingAbort = null;
       state.processingRun = null;
       state.progress = 0;
+      if (state.activeTool === "scan-document-to-pdf") {
+        state.screen = "scan";
+        state.scanMode = (state.scanPages ?? []).length ? "review" : "capture";
+        state.scanError = "";
+        render();
+        break;
+      }
       state.screen = "tool";
       state.step = 2;
       render();
@@ -1664,6 +1824,7 @@ app.addEventListener("click", async (event) => {
       break;
     case "do-another":
       destroyPdfToImageSession();
+      if (state.activeTool === "scan-document-to-pdf") destroyScanSession(state);
       resetSignatureState(state);
       state.pdfPasswordRequired = false;
       state.pdfPasswordError = "";
@@ -1755,7 +1916,6 @@ app.addEventListener("click", async (event) => {
     case "privacy":
     case "rate-app":
     case "print":
-    case "scan-flash":
     case "undo":
     case "redo":
       showToast(action === "print" ? "Print preview is a demo action" : "This control is a UI preview");
@@ -1917,7 +2077,8 @@ app.addEventListener("input", (event) => {
       "hf-font-size": ["hfFontSize", (v) => Math.min(36, Math.max(6, Number(v) || 10))],
       "hf-margin": ["hfMargin", (v) => Math.max(4, Number(v) || 28)],
       "text-pdf-body": ["textPdfBody", (v) => v],
-      "text-pdf-title": ["textPdfTitle", (v) => v]
+      "text-pdf-title": ["textPdfTitle", (v) => v],
+      "scan-filename": ["scanFilename", (v) => v]
     };
     const mapping = keyMap[field.dataset.input];
     if (mapping) {
@@ -2134,6 +2295,16 @@ window.addEventListener("appinstalled", () => {
   state.canInstall = false;
   state.isStandalone = true;
   render();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || state.screen !== "scan") return;
+  stopScanCamera(state);
+  render();
+});
+
+window.addEventListener("pagehide", () => {
+  stopScanCamera(state);
 });
 
 registerLaunchFileConsumer((file) => openPdfFile(file));

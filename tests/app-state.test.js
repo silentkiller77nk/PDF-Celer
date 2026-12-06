@@ -23,12 +23,12 @@ test("the tool catalog contains every specified tool and marks v1 exclusions as 
   assert.deepEqual(tools.map((tool) => tool.name), expectedNames);
   const expectedReady = [
     "Merge", "Split", "Rotate Pages", "Reorder Pages", "Delete Pages",
-    "Extract Pages", "Insert Blank Page", "PDF to Image", "PDF to Text",
+    "Extract Pages", "Insert Blank Page", "Compress", "PDF to Image", "PDF to Text",
     "Image to PDF", "Text to PDF", "Open in Editor", "Add Watermark", "Header and Footer",
-    "Page Numbers", "Fill Form", "Add Signature"
+    "Page Numbers", "Fill Form", "Add Signature", "Scan Document to PDF"
   ];
   assert.deepEqual(tools.filter((tool) => tool.status !== "soon").map((tool) => tool.name), expectedReady);
-  assert.equal(tools.find((tool) => tool.name === "Compress").status, "soon");
+  assert.equal(tools.find((tool) => tool.name === "Compress").status, "basic");
   assert.ok(tools.every((tool) => ["ready", "basic", "soon"].includes(tool.status)));
 });
 
@@ -45,13 +45,18 @@ test("every available tool opens the shared three-step flow and reaches a fake r
   assert.equal(advanceWorkflow(advanceWorkflow(advanceWorkflow(opened))).screen, "result");
 });
 
-test("each non-soon catalog tool opens the shared template", async () => {
+test("each non-soon catalog tool opens its real workflow", async () => {
   const { tools, createInitialState, openTool } = await loadAppState();
 
   for (const tool of tools.filter((item) => item.status !== "soon")) {
     const opened = openTool(createInitialState(), tool.id);
-    assert.equal(opened.screen, "tool", `${tool.name} should open the tool template`);
+    const expectedScreen = tool.id === "scan-document-to-pdf" ? "scan" : "tool";
+    assert.equal(opened.screen, expectedScreen, `${tool.name} should open its workflow`);
     assert.equal(opened.activeTool, tool.id);
+    if (tool.id === "scan-document-to-pdf") {
+      assert.deepEqual(opened.scanPages, []);
+      assert.match(opened.scanFilename, /^scan - \d{4}-\d{2}-\d{2}\.pdf$/);
+    }
   }
 });
 
