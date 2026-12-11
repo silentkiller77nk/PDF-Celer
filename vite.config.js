@@ -45,10 +45,13 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ["**/*.{html,js,css,woff2,png,svg,webmanifest}"],
+        // Precache the shell plus every lazy screen/tool chunk so the whole app
+        // works from a cold cache. Large third-party engines and fonts are left
+        // to the runtimeCaching rule below so the install stays small.
+        globPatterns: ["**/*.{html,js,mjs,css,woff2,ttf,txt,png,svg,webmanifest}"],
         globIgnores: [
-          "**/pdf-*.js",
           "**/pdf.worker*",
+          "**/pdf-????????.js",
           "**/es-*.js",
           "**/fontkit*",
           "**/NotoSans*",

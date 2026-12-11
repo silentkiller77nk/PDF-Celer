@@ -2,27 +2,46 @@ import { escapeHtml, mobileNavigation, modal, sidebar, topbar } from "../compone
 import {
   errorScreen, filesScreen, homeScreen, onboardingScreen, skeletonScreen
 } from "../screens/home.js";
-import { processingScreen, resultScreen, toolScreen, toolsScreen } from "../screens/tools.js";
-import { viewerScreen } from "../screens/viewer.js";
-import { editorScreen } from "../screens/editor.js";
 import { settingsScreen } from "../screens/settings.js";
-import { scanScreen } from "../screens/scan.js";
-import { pagesScreen } from "../screens/pages-manager.js";
+import { getScreenModule, loadScreen, screenModuleName } from "./lazy.js";
 
 const app = document.querySelector("#app");
 
+function loadingScreen() {
+  return `<section class="screen-enter" aria-busy="true">
+    <p class="eyebrow">Loading</p>
+    <div class="skeleton" style="height:140px;margin-bottom:16px"></div>
+    <div class="skeleton" style="height:22px;width:58%;margin-bottom:10px"></div>
+    <div class="skeleton" style="height:18px;width:82%"></div>
+  </section>`;
+}
+
+const screenRenderers = {
+  tools: (state, module) => (state.screen === "tool" ? module.toolScreen(state)
+    : state.screen === "processing" ? module.processingScreen(state)
+      : state.screen === "result" ? module.resultScreen(state)
+        : module.toolsScreen(state)),
+  viewer: (state, module) => module.viewerScreen(state),
+  editor: (state, module) => module.editorScreen(state),
+  scan: (state, module) => module.scanScreen(state),
+  pages: (state, module) => module.pagesScreen(state)
+};
+
 export function screenContent(state) {
+  const name = screenModuleName(state.screen);
+  if (name) {
+    const module = getScreenModule(name);
+    if (!module) {
+      void loadScreen(name).then(() => {
+        if (typeof window !== "undefined") window.dispatchEvent(new Event("pdfceler:screen-loaded"));
+      }).catch(() => {});
+      return loadingScreen();
+    }
+    return screenRenderers[name](state, module);
+  }
   switch (state.screen) {
     case "home": return homeScreen(state);
-    case "tools": return toolsScreen(state);
-    case "tool": return toolScreen(state);
-    case "processing": return processingScreen(state);
-    case "result": return resultScreen(state);
     case "settings": return settingsScreen(state);
-    case "viewer": return viewerScreen(state);
-    case "editor": return editorScreen(state);
-    case "pages": return pagesScreen(state);
-    case "scan": return scanScreen(state);
     case "onboarding": return onboardingScreen(state);
     case "files": return filesScreen(state);
     case "error": return errorScreen(state);

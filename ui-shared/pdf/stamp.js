@@ -37,7 +37,10 @@ async function fetchFontBytes(filename) {
     }
   }
   if (!bytes) {
-    const fs = await import("node:fs/promises");
+    // Node-only fallback for tests; a variable specifier keeps this out of the
+    // browser bundle and avoids Vite's externalized-module warning.
+    const nodeFsSpecifier = "node:fs/promises";
+    const fs = await import(/* @vite-ignore */ nodeFsSpecifier);
     const fileUrl = new URL(`../../assets/fonts/${filename}`, import.meta.url);
     bytes = new Uint8Array(await fs.readFile(fileUrl));
   }

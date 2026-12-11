@@ -7,6 +7,13 @@ import { renderPagePicker } from "../components/page-picker.js";
 import { pageRangeForState, renderPageRangeField } from "../components/page-range.js";
 import { signatureWorkspace } from "./signature.js";
 
+// Re-export the small helpers app.js needs alongside this screen module so the
+// tool workflow and the signature editor share the same already-loaded chunk.
+export { destroyPagePickerSession, syncPagePicker } from "../components/page-picker.js";
+export { validatePageRange } from "../components/page-range.js";
+export { formatPageSelection, parsePageSelection } from "../pdf/page-tools.js";
+export { resetSignatureState, syncSignature } from "./signature.js";
+
 const filters = [
   ["all", "All"], ["organize", "Organize"], ["convert", "Convert"],
   ["optimize", "Optimize"], ["edit", "Edit"], ["sign", "Sign and Fill"],

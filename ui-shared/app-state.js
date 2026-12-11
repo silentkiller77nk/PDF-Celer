@@ -1,5 +1,5 @@
 import { tools } from "./tools.js";
-import { defaultScanFilename } from "./pdf/scan.js";
+import { defaultScanFilename } from "./pdf/scan-name.js";
 
 export { tools };
 
