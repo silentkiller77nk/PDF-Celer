@@ -77,6 +77,9 @@ const state = Object.assign(createInitialState(), {
   pickerSelected: [],
   pickerActivePage: 1,
   reorderOrder: null,
+  cropScope: "all",
+  cropPage: 1,
+  cropBox: { left: 0, top: 0, width: 1, height: 1 },
   numberPosition: "bottom-center",
   numberFormat: "num",
   numberStart: 1,
@@ -107,6 +110,26 @@ const state = Object.assign(createInitialState(), {
   formValues: {},
   formFlatten: false,
   formHasXfa: false,
+  flattenMode: "forms",
+  flattenQuality: "standard",
+  flattenFieldCount: null,
+  flattenPageCount: 0,
+  metaTitle: "",
+  metaAuthor: "",
+  metaSubject: "",
+  metaKeywords: "",
+  metaCreator: "",
+  metaProducer: "",
+  metaStrip: false,
+  protectPassword: "",
+  protectConfirm: "",
+  protectShowPassword: false,
+  protectShowConfirm: false,
+  protectAllowPrinting: true,
+  protectAllowCopying: true,
+  unlockPassword: "",
+  unlockShowPassword: false,
+  unlockQuality: "standard",
   toolError: "",
   toolBusy: false,
   result: null,
@@ -166,6 +189,24 @@ const render = () => {
     render,
     toast: showToast
   });
+  const needsCrop = state.screen === "tool" && state.activeTool === "crop-pages" && state.step === 2;
+  if (needsCrop) {
+    const token = navigationToken;
+    const cropModule = getScreenModule("crop");
+    if (cropModule) {
+      cropModule.syncCrop(state, { render, toast: showToast });
+    } else {
+      loadScreen("crop").then((module) => {
+        if (token === navigationToken && state.screen === "tool" && state.activeTool === "crop-pages" && state.step === 2) {
+          module?.syncCrop(state, { render, toast: showToast });
+        }
+      }).catch((error) => {
+        console.error(error);
+      });
+    }
+  } else {
+    getScreenModule("crop")?.destroyCropSession();
+  }
 };
 
 function showToast(message) {
@@ -190,6 +231,29 @@ function toolFileEntry(file, inspection) {
     file,
     status: inspection.status,
     error: inspection.error
+  };
+}
+
+function clearProtectPassword() {
+  state.protectPassword = "";
+  state.protectConfirm = "";
+  state.protectShowPassword = false;
+  state.protectShowConfirm = false;
+}
+
+function clearUnlockPassword() {
+  state.unlockPassword = "";
+  state.unlockShowPassword = false;
+}
+
+function corruptedFileEntry(file, message) {
+  return {
+    name: file.name,
+    size: formatFileSize(file.size),
+    pages: 0,
+    file,
+    status: "corrupt",
+    error: message
   };
 }
 
@@ -433,6 +497,10 @@ async function ensureScreenModule(screen, token) {
 
 async function setScreen(screen) {
   const token = ++navigationToken;
+  if (state.screen === "tool" && screen !== "processing" && screen !== "result") {
+    if (state.activeTool === "protect-with-password") clearProtectPassword();
+    if (state.activeTool === "unlock-pdf") clearUnlockPassword();
+  }
   const leavingScan = state.screen === "scan" && screen !== "scan";
   if (leavingScan && screen !== "processing" && screen !== "result" && state.scanPages?.length) {
     state.pendingScreen = screen;
@@ -841,6 +909,86 @@ async function runPageTool(runId) {
   render();
 }
 
+async function runCrop(runId, signal) {
+  const { cropPdfPages, FULL_PDF_CROP } = await import("./pdf/crop.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const failToStep2 = (message) => {
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = message;
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(message);
+  };
+
+  const scope = state.cropScope ?? "all";
+  let pageRange = "all";
+  if (scope === "current") {
+    pageRange = String(Math.max(1, Number(state.cropPage) || 1));
+  } else if (scope === "range") {
+    const tools = getScreenModule("tools");
+    const parsed = tools
+      ? tools.validatePageRange("crop-pages", String(state.pageRange ?? ""), entry.pages ?? 0)
+      : { error: "Enter a page range.", pages: [] };
+    if (parsed.error || !parsed.pages.length) {
+      failToStep2(parsed.error || "Choose at least one valid page.");
+      return;
+    }
+    pageRange = String(state.pageRange ?? "");
+  }
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await cropPdfPages({
+      bytes,
+      crop: state.cropBox ?? FULL_PDF_CROP,
+      pageRange,
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    failToStep2(error?.message || "Could not crop this PDF.");
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "crop-pages",
+    name: `${base} - cropped.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    croppedCount: outcome.croppedCount,
+    originalSize: entry.file.size,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  getScreenModule("crop")?.destroyCropSession();
+  render();
+}
+
 const STAMP_TOOLS = new Set([
   "page-numbers",
   "add-watermark",
@@ -1215,6 +1363,509 @@ async function runFillForm(runId, signal) {
   render();
 }
 
+async function addFlattenToolFile(file) {
+  if (!file) return "No file selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  state.flattenFieldCount = null;
+  state.flattenPageCount = 0;
+  render();
+
+  try {
+    if (file.size === 0) {
+      const message = "This file is empty (0 bytes).";
+      state.files = [{ name: file.name, size: formatFileSize(0), pages: 0, file, status: "corrupt", error: message }];
+      state.toolError = `${file.name}: ${message}`;
+      return "Could not open PDF";
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      showToast("Large file (>50 MB) — processing may take a moment");
+    }
+    const [{ inspectPdfFile }, { inspectFlattenTarget }] = await Promise.all([
+      import("./pdf/inspect.js"),
+      import("./pdf/flatten.js")
+    ]);
+    const inspection = await inspectPdfFile(file);
+    if (inspection.status !== "ready") {
+      state.files = [toolFileEntry(file, inspection)];
+      state.toolError = `${file.name}: ${inspection.error}`;
+      return "Could not open PDF";
+    }
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    let target;
+    try {
+      target = await inspectFlattenTarget(bytes);
+    } finally {
+      bytes = null;
+    }
+    state.flattenFieldCount = target.formFieldCount;
+    state.flattenPageCount = target.pageCount;
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: target.pageCount,
+      file,
+      status: "ready",
+      error: ""
+    }];
+    return target.formFieldCount > 0
+      ? `${target.formFieldCount} form field${target.formFieldCount === 1 ? "" : "s"} found`
+      : "No interactive form fields found";
+  } catch (error) {
+    const message = error?.message || "This file is corrupt or not a PDF.";
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: 0,
+      file,
+      status: /encrypted/i.test(message) ? "encrypted" : "corrupt",
+      error: message
+    }];
+    state.toolError = `${file.name}: ${message}`;
+    return "Could not open PDF";
+  } finally {
+    state.toolBusy = false;
+    render();
+  }
+}
+
+async function addMetadataToolFile(file) {
+  if (!file) return "No file selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  state.metaStrip = false;
+  render();
+
+  try {
+    if (file.size === 0) {
+      const message = "This file is empty (0 bytes).";
+      state.files = [{ name: file.name, size: formatFileSize(0), pages: 0, file, status: "corrupt", error: message }];
+      state.toolError = `${file.name}: ${message}`;
+      return "Could not open PDF";
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      showToast("Large file (>50 MB) — processing may take a moment");
+    }
+    const [{ inspectPdfFile }, { readPdfMetadata }] = await Promise.all([
+      import("./pdf/inspect.js"),
+      import("./pdf/metadata.js")
+    ]);
+    const inspection = await inspectPdfFile(file);
+    if (inspection.status !== "ready") {
+      state.files = [toolFileEntry(file, inspection)];
+      state.toolError = `${file.name}: ${inspection.error}`;
+      return "Could not open PDF";
+    }
+    let bytes = new Uint8Array(await file.arrayBuffer());
+    let meta;
+    try {
+      meta = await readPdfMetadata(bytes);
+    } finally {
+      bytes = null;
+    }
+    state.metaTitle = meta.title;
+    state.metaAuthor = meta.author;
+    state.metaSubject = meta.subject;
+    state.metaKeywords = meta.keywords;
+    state.metaCreator = meta.creator;
+    state.metaProducer = meta.producer;
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: inspection.pages,
+      file,
+      status: "ready",
+      error: ""
+    }];
+    return "Metadata loaded";
+  } catch (error) {
+    const message = error?.message || "This file is corrupt or not a PDF.";
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages: 0,
+      file,
+      status: /encrypted/i.test(message) ? "encrypted" : "corrupt",
+      error: message
+    }];
+    state.toolError = `${file.name}: ${message}`;
+    return "Could not open PDF";
+  } finally {
+    state.toolBusy = false;
+    render();
+  }
+}
+
+async function addProtectToolFile(file) {
+  if (!file) return "No file selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  clearProtectPassword();
+  render();
+
+  try {
+    if (file.size === 0) {
+      const message = "This file is empty (0 bytes).";
+      state.files = [corruptedFileEntry(file, message)];
+      state.toolError = `${file.name}: ${message}`;
+      return "Could not open PDF";
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      showToast("Large file (>50 MB) — processing may take a moment");
+    }
+    const { inspectPdfFile } = await import("./pdf/inspect.js");
+    const inspection = await inspectPdfFile(file);
+    if (inspection.status === "encrypted") {
+      const message = "This PDF is already password-protected.";
+      state.files = [{
+        name: file.name,
+        size: formatFileSize(file.size),
+        pages: 0,
+        file,
+        status: "encrypted",
+        error: message
+      }];
+      state.toolError = `${file.name}: ${message}`;
+      return "PDF is already protected";
+    }
+    if (inspection.status !== "ready") {
+      state.files = [toolFileEntry(file, inspection)];
+      state.toolError = `${file.name}: ${inspection.error}`;
+      return "Could not open PDF";
+    }
+    state.files = [toolFileEntry(file, inspection)];
+    return "File added";
+  } catch (error) {
+    const message = error?.message || "This file is corrupt or not a PDF.";
+    state.files = [corruptedFileEntry(file, message)];
+    state.toolError = `${file.name}: ${message}`;
+    return "Could not open PDF";
+  } finally {
+    state.toolBusy = false;
+    render();
+  }
+}
+
+async function addUnlockToolFile(file) {
+  if (!file) return "No file selected";
+  state.toolBusy = true;
+  state.toolError = "";
+  clearUnlockPassword();
+  render();
+
+  let bytes = null;
+  try {
+    if (file.size === 0) {
+      const message = "This file is empty (0 bytes).";
+      state.files = [corruptedFileEntry(file, message)];
+      state.toolError = `${file.name}: ${message}`;
+      return "Could not open PDF";
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      showToast("Large file (>50 MB) — processing may take a moment");
+    }
+    const [{ loadPdfLib }, { isEncryptedPdfError }] = await Promise.all([
+      import("./pdf/pdf-lib.js"),
+      import("./pdf/errors.js")
+    ]);
+    const { PDFDocument } = await loadPdfLib();
+    bytes = new Uint8Array(await file.arrayBuffer());
+    let pages = 0;
+    let encrypted = false;
+    try {
+      try {
+        const document = await PDFDocument.load(bytes, { updateMetadata: false });
+        pages = document.getPageCount();
+      } catch (error) {
+        if (!isEncryptedPdfError(error)) throw error;
+        encrypted = true;
+        // ignoreEncryption lets us read the page tree without the password.
+        const document = await PDFDocument.load(bytes, { ignoreEncryption: true, updateMetadata: false });
+        pages = document.getPageCount();
+      }
+    } finally {
+      bytes = null;
+    }
+
+    if (!encrypted) {
+      const message = "This PDF is not password-protected.";
+      state.files = [{
+        name: file.name,
+        size: formatFileSize(file.size),
+        pages,
+        file,
+        status: "not-protected",
+        error: message
+      }];
+      state.toolError = `${file.name}: ${message}`;
+      return "PDF is not protected";
+    }
+    if (pages < 1) {
+      const message = "The PDF contains no pages.";
+      state.files = [corruptedFileEntry(file, message)];
+      state.toolError = `${file.name}: ${message}`;
+      return "Could not open PDF";
+    }
+    state.files = [{
+      name: file.name,
+      size: formatFileSize(file.size),
+      pages,
+      file,
+      status: "ready",
+      error: ""
+    }];
+    return "Protected PDF added";
+  } catch (error) {
+    const message = error?.message || "This file is corrupt or not a PDF.";
+    state.files = [corruptedFileEntry(file, message)];
+    state.toolError = `${file.name}: ${message}`;
+    return "Could not open PDF";
+  } finally {
+    bytes = null;
+    state.toolBusy = false;
+    render();
+  }
+}
+
+async function runFlatten(runId, signal) {
+  const { flattenPdf } = await import("./pdf/flatten.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const mode = state.flattenMode === "full" ? "full" : "forms";
+  const dpi = state.flattenQuality === "high" ? 200 : 150;
+  const onProgress = ({ currentPage, totalPages }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = totalPages ? Math.round((currentPage / totalPages) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await flattenPdf({ bytes, mode, dpi, signal, onProgress });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not flatten this PDF.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "flatten-pdf",
+    name: `${base} - flattened.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.size,
+    pageCount: outcome.pageCount,
+    mode: outcome.mode,
+    dpi: outcome.dpi ?? null,
+    flattenedPages: outcome.flattenedPages,
+    clampedPages: outcome.clampedPages ?? [],
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
+async function runProtect(runId, signal) {
+  const { protectPdf } = await import("./pdf/security.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const onProgress = ({ currentPage, totalPages }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = totalPages ? Math.round((currentPage / totalPages) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await protectPdf({
+      bytes,
+      password: String(state.protectPassword ?? ""),
+      allowPrinting: state.protectAllowPrinting !== false,
+      allowCopying: state.protectAllowCopying !== false,
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not protect this PDF.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "protect-with-password",
+    name: `${base} - protected.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.size,
+    pageCount: outcome.pageCount,
+    encryption: outcome.encryption,
+    allowPrinting: outcome.allowPrinting,
+    allowCopying: outcome.allowCopying
+  };
+  clearProtectPassword();
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
+async function runUnlock(runId, signal) {
+  const { unlockPdf } = await import("./pdf/security.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const dpi = state.unlockQuality === "high" ? 200 : 150;
+  const onProgress = ({ currentPage, totalPages }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = totalPages ? Math.round((currentPage / totalPages) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await unlockPdf({
+      bytes,
+      password: String(state.unlockPassword ?? ""),
+      dpi,
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not unlock this PDF.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "unlock-pdf",
+    name: `${base} - unlocked.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.size,
+    pageCount: outcome.pageCount,
+    dpi: outcome.dpi,
+    clampedPages: outcome.clampedPages ?? []
+  };
+  clearUnlockPassword();
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
+async function runEditMetadata(runId, signal) {
+  const { updatePdfMetadata } = await import("./pdf/metadata.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const strip = Boolean(state.metaStrip);
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await updatePdfMetadata({
+      bytes,
+      action: strip ? "strip" : "edit",
+      metadata: {
+        title: state.metaTitle ?? "",
+        author: state.metaAuthor ?? "",
+        subject: state.metaSubject ?? "",
+        keywords: state.metaKeywords ?? ""
+      },
+      signal
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = error?.message || "Could not update the metadata.";
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(state.toolError);
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "edit-metadata",
+    action: outcome.action,
+    name: strip ? `${base} - cleaned.pdf` : `${base} - metadata.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.size,
+    pageCount: outcome.pageCount,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
 async function runSignature(runId, signal) {
   const { applySignatures } = await import("./pdf/signature.js");
   if (state.processingRun !== runId) return;
@@ -1379,8 +2030,13 @@ function beginProcessing() {
     || toolId === "pdf-to-text"
     || toolId === "text-to-pdf"
     || toolId === "fill-form"
+    || toolId === "flatten-pdf"
+    || toolId === "edit-metadata"
+    || toolId === "protect-with-password"
+    || toolId === "unlock-pdf"
     || toolId === "add-signature"
     || toolId === "scan-document-to-pdf"
+    || toolId === "crop-pages"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
   ) {
@@ -1401,11 +2057,16 @@ function beginProcessing() {
           : toolId === "pdf-to-image" ? runPdfToImage(runId, controller.signal)
             : toolId === "pdf-to-text" ? runPdfToText(runId, controller.signal)
               : toolId === "text-to-pdf" ? runTextToPdf(runId, controller.signal)
-                : toolId === "fill-form" ? runFillForm(runId, controller.signal)
-                  : toolId === "add-signature" ? runSignature(runId, controller.signal)
+                 : toolId === "fill-form" ? runFillForm(runId, controller.signal)
+                   : toolId === "flatten-pdf" ? runFlatten(runId, controller.signal)
+                     : toolId === "edit-metadata" ? runEditMetadata(runId, controller.signal)
+                   : toolId === "protect-with-password" ? runProtect(runId, controller.signal)
+                     : toolId === "unlock-pdf" ? runUnlock(runId, controller.signal)
+                   : toolId === "add-signature" ? runSignature(runId, controller.signal)
                     : toolId === "scan-document-to-pdf" ? runScan(runId, controller.signal)
-                      : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
-                        : runPageTool(runId);
+                         : toolId === "crop-pages" ? runCrop(runId, controller.signal)
+                         : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
+                         : runPageTool(runId);
     job.catch((error) => {
       if (state.processingRun !== runId || error?.name === "AbortError") return;
       state.processingRun = null;
@@ -1444,8 +2105,13 @@ function backWorkflow() {
     || state.activeTool === "pdf-to-text"
     || state.activeTool === "text-to-pdf"
     || state.activeTool === "fill-form"
+    || state.activeTool === "flatten-pdf"
+    || state.activeTool === "edit-metadata"
+    || state.activeTool === "protect-with-password"
+    || state.activeTool === "unlock-pdf"
     || state.activeTool === "open-in-editor"
     || state.activeTool === "add-signature"
+    || state.activeTool === "crop-pages"
     || PAGE_TOOLS.has(state.activeTool)
     || STAMP_TOOLS.has(state.activeTool)
   ) {
@@ -1456,15 +2122,35 @@ function backWorkflow() {
     state.formValues = {};
     state.formFlatten = false;
     state.formHasXfa = false;
+    state.flattenMode = "forms";
+    state.flattenQuality = "standard";
+    state.flattenFieldCount = null;
+    state.flattenPageCount = 0;
+    state.metaTitle = "";
+    state.metaAuthor = "";
+    state.metaSubject = "";
+    state.metaKeywords = "";
+    state.metaCreator = "";
+    state.metaProducer = "";
+    state.metaStrip = false;
+    clearProtectPassword();
+    clearUnlockPassword();
     state.toolError = "";
     state.result = null;
     state.pdfPasswordRequired = false;
     state.pdfPasswordError = "";
     state.pickerSelected = [];
     state.reorderOrder = null;
+    if (state.activeTool === "crop-pages") {
+      state.cropScope = "all";
+      state.cropPage = 1;
+      state.cropBox = { left: 0, top: 0, width: 1, height: 1 };
+      state.pageRange = "";
+    }
     if (state.activeTool === "add-signature") getScreenModule("tools")?.resetSignatureState(state);
   }
   destroyPdfToImageSession();
+  getScreenModule("crop")?.destroyCropSession();
   getScreenModule("tools")?.destroyPagePickerSession();
   state.screen = "tools";
   state.step = 1;
@@ -1631,10 +2317,24 @@ app.addEventListener("click", async (event) => {
   if (action.startsWith("remove-file:")) {
     state.files.splice(Number(action.split(":")[1]), 1);
     if (state.activeTool === "pdf-to-image") destroyPdfToImageSession();
+    if (state.activeTool === "protect-with-password") clearProtectPassword();
+    if (state.activeTool === "unlock-pdf") clearUnlockPassword();
     render();
     return;
   }
   switch (action) {
+    case "toggle-protect-password":
+      state.protectShowPassword = !state.protectShowPassword;
+      render();
+      break;
+    case "toggle-protect-confirm":
+      state.protectShowConfirm = !state.protectShowConfirm;
+      render();
+      break;
+    case "toggle-unlock-password":
+      state.unlockShowPassword = !state.unlockShowPassword;
+      render();
+      break;
     case "open-file":
       await runPlatform(openFile, (file) => {
         if (!file) return "No file selected";
@@ -1648,7 +2348,7 @@ app.addEventListener("click", async (event) => {
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || state.activeTool === "crop-pages" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
@@ -1658,6 +2358,12 @@ app.addEventListener("click", async (event) => {
         state.pickerActivePage = 1;
         state.reorderOrder = null;
         state.pageRange = STAMP_TOOLS.has(state.activeTool) || state.activeTool === "pdf-to-text" ? "all" : "";
+        if (state.activeTool === "crop-pages") {
+          state.cropScope = "all";
+          state.cropPage = 1;
+          state.cropBox = { left: 0, top: 0, width: 1, height: 1 };
+          state.pageRange = "";
+        }
         showToast(await addToolFiles([file], { replace: true }));
         break;
       }
@@ -1673,6 +2379,42 @@ app.addEventListener("click", async (event) => {
           break;
         }
         showToast(await addFillFormFile(file));
+        break;
+      }
+      if (state.activeTool === "flatten-pdf") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addFlattenToolFile(file));
+        break;
+      }
+      if (state.activeTool === "edit-metadata") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addMetadataToolFile(file));
+        break;
+      }
+      if (state.activeTool === "protect-with-password") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addProtectToolFile(file));
+        break;
+      }
+      if (state.activeTool === "unlock-pdf") {
+        const file = await openFile("application/pdf,.pdf");
+        if (!file) {
+          showToast("No file selected");
+          break;
+        }
+        showToast(await addUnlockToolFile(file));
         break;
       }
       if (state.activeTool === "add-signature") {
@@ -1791,7 +2533,7 @@ app.addEventListener("click", async (event) => {
           break;
         }
         state.toolError = "";
-      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "add-signature" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "flatten-pdf" || state.activeTool === "edit-metadata" || state.activeTool === "add-signature" || state.activeTool === "crop-pages" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -1807,6 +2549,12 @@ app.addEventListener("click", async (event) => {
           state.reorderOrder = Array.from({ length: file.pages }, (_, i) => i + 1);
           state.pageRange = "";
           state.blankBefore = Math.min(file.pages, Math.max(1, state.blankBefore ?? 1));
+        }
+        if (state.activeTool === "crop-pages") {
+          state.cropScope = "all";
+          state.cropPage = 1;
+          state.cropBox = { left: 0, top: 0, width: 1, height: 1 };
+          state.pageRange = "";
         }
       } else if (state.activeTool === "image-to-pdf") {
         if (!state.files.some((file) => !file.status || file.status === "ready")) {
@@ -1835,6 +2583,8 @@ app.addEventListener("click", async (event) => {
       state.processingAbort = null;
       state.processingRun = null;
       state.progress = 0;
+      clearProtectPassword();
+      clearUnlockPassword();
       if (state.activeTool === "scan-document-to-pdf") {
         state.screen = "scan";
         state.scanMode = (state.scanPages ?? []).length ? "review" : "capture";
@@ -1915,6 +2665,7 @@ app.addEventListener("click", async (event) => {
       destroyPdfToImageSession();
       if (state.activeTool === "scan-document-to-pdf") getScreenModule("scan")?.destroyScanSession(state);
       getScreenModule("tools")?.resetSignatureState(state);
+      getScreenModule("crop")?.destroyCropSession();
       state.pdfPasswordRequired = false;
       state.pdfPasswordError = "";
       Object.assign(state, openTool(state, state.activeTool));
@@ -2171,6 +2922,13 @@ app.addEventListener("input", async (event) => {
       "hf-margin": ["hfMargin", (v) => Math.max(4, Number(v) || 28)],
       "text-pdf-body": ["textPdfBody", (v) => v],
       "text-pdf-title": ["textPdfTitle", (v) => v],
+      "meta-title": ["metaTitle", (v) => v],
+      "meta-author": ["metaAuthor", (v) => v],
+      "meta-subject": ["metaSubject", (v) => v],
+      "meta-keywords": ["metaKeywords", (v) => v],
+      "protect-password": ["protectPassword", (v) => v],
+      "protect-confirm": ["protectConfirm", (v) => v],
+      "unlock-password": ["unlockPassword", (v) => v],
       "scan-filename": ["scanFilename", (v) => v]
     };
     const mapping = keyMap[field.dataset.input];
@@ -2178,8 +2936,13 @@ app.addEventListener("input", async (event) => {
       const [stateKey, transform] = mapping;
       state[stateKey] = transform(field.value);
       if (field.dataset.input === "text-pdf-body") state.toolError = "";
+      if (field.dataset.input === "protect-password"
+        || field.dataset.input === "protect-confirm"
+        || field.dataset.input === "unlock-password") {
+        state.toolError = "";
+      }
       const inputType = field.dataset.input;
-      const isTextLike = field.type === "text" || field.tagName === "TEXTAREA";
+      const isTextLike = field.type === "text" || field.type === "password" || field.tagName === "TEXTAREA";
       const cursor = isTextLike ? field.selectionStart : null;
       render();
       const replacement = app.querySelector(`[data-input="${inputType}"]`);
@@ -2210,6 +2973,18 @@ app.addEventListener("change", (event) => {
   }
   if (field.dataset.toggle === "formFlatten") {
     state.formFlatten = field.checked;
+    render();
+  }
+  if (field.dataset.toggle === "metaStrip") {
+    state.metaStrip = field.checked;
+    render();
+  }
+  if (field.dataset.toggle === "protectAllowPrinting") {
+    state.protectAllowPrinting = field.checked;
+    render();
+  }
+  if (field.dataset.toggle === "protectAllowCopying") {
+    state.protectAllowCopying = field.checked;
     render();
   }
 });

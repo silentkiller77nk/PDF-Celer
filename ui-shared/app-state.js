@@ -29,7 +29,19 @@ export function createInitialState() {
     scanError: "",
     scanBusy: false,
     scanFilename: defaultScanFilename(),
-    scanPageSize: "fit"
+    scanPageSize: "fit",
+    protectPassword: "",
+    protectConfirm: "",
+    protectShowPassword: false,
+    protectShowConfirm: false,
+    protectAllowPrinting: true,
+    protectAllowCopying: true,
+    unlockPassword: "",
+    unlockShowPassword: false,
+    unlockQuality: "standard",
+    cropScope: "all",
+    cropPage: 1,
+    cropBox: { left: 0, top: 0, width: 1, height: 1 }
   };
 }
 
@@ -51,6 +63,8 @@ const TEXT_TOOLS = new Set([
   "pdf-to-text",
   "text-to-pdf"
 ]);
+
+const CROP_TOOLS = new Set(["crop-pages"]);
 
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
@@ -82,9 +96,14 @@ export function openTool(state, toolId) {
     || toolId === "fill-form"
     || toolId === "open-in-editor"
     || toolId === "add-signature"
+    || toolId === "flatten-pdf"
+    || toolId === "edit-metadata"
+    || toolId === "protect-with-password"
+    || toolId === "unlock-pdf"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
-    || TEXT_TOOLS.has(toolId);
+    || TEXT_TOOLS.has(toolId)
+    || CROP_TOOLS.has(toolId);
   return {
     ...state,
     screen: "tool",
@@ -103,6 +122,45 @@ export function openTool(state, toolId) {
     ...(STAMP_TOOLS.has(toolId) || toolId === "pdf-to-text" ? { pageRange: "all" } : {}),
     ...(toolId === "text-to-pdf" ? { textPdfBody: "", textPdfTitle: "" } : {}),
     ...(toolId === "fill-form" ? { formFields: [], formValues: {}, formFlatten: false, formHasXfa: false } : {}),
+    ...(toolId === "flatten-pdf"
+      ? { flattenMode: "forms", flattenQuality: "standard", flattenFieldCount: null, flattenPageCount: 0 }
+      : {}),
+    ...(toolId === "edit-metadata"
+      ? {
+          metaTitle: "",
+          metaAuthor: "",
+          metaSubject: "",
+          metaKeywords: "",
+          metaCreator: "",
+          metaProducer: "",
+          metaStrip: false
+        }
+      : {}),
+    ...(toolId === "protect-with-password"
+      ? {
+          protectPassword: "",
+          protectConfirm: "",
+          protectShowPassword: false,
+          protectShowConfirm: false,
+          protectAllowPrinting: true,
+          protectAllowCopying: true
+        }
+      : {}),
+    ...(toolId === "unlock-pdf"
+      ? {
+          unlockPassword: "",
+          unlockShowPassword: false,
+          unlockQuality: "standard"
+        }
+      : {}),
+    ...(CROP_TOOLS.has(toolId)
+      ? {
+          cropScope: "all",
+          cropPage: 1,
+          cropBox: { left: 0, top: 0, width: 1, height: 1 },
+          pageRange: ""
+        }
+      : {}),
     ...(usesRealFiles ? { files: [] } : {})
   };
 }

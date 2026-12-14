@@ -11,11 +11,11 @@ test("the tool catalog contains every specified tool and marks v1 exclusions as 
   const { tools } = await loadAppState();
   const expectedNames = [
     "Merge", "Split", "Rotate Pages", "Reorder Pages", "Delete Pages",
-    "Extract Pages", "Insert Blank Page", "Crop Pages", "Resize Pages",
-    "Compress", "PDF to Image", "PDF to Text", "PDF to Word", "PDF to Excel",
+    "Extract Pages", "Insert Blank Page", "Crop PDF", "Resize Pages",
+    "Flatten PDF", "Compress", "PDF to Image", "PDF to Text", "PDF to Word", "PDF to Excel",
     "PDF to PPT", "Image to PDF", "Text to PDF", "Word to PDF", "Excel to PDF",
     "Open in Editor", "Add Watermark", "Header and Footer", "Page Numbers",
-    "Stamps", "Comments", "Fill Form", "Add Signature", "Protect with Password",
+    "Stamps", "Comments", "Fill Form", "Add Signature", "Edit Metadata", "Protect PDF",
     "Unlock PDF", "Scan Document to PDF", "Make Searchable (OCR)", "Read Aloud",
     "Presentation Mode", "Print"
   ];
@@ -23,9 +23,9 @@ test("the tool catalog contains every specified tool and marks v1 exclusions as 
   assert.deepEqual(tools.map((tool) => tool.name), expectedNames);
   const expectedReady = [
     "Merge", "Split", "Rotate Pages", "Reorder Pages", "Delete Pages",
-    "Extract Pages", "Insert Blank Page", "Compress", "PDF to Image", "PDF to Text",
+    "Extract Pages", "Insert Blank Page", "Crop PDF", "Flatten PDF", "Compress", "PDF to Image", "PDF to Text",
     "Image to PDF", "Text to PDF", "Open in Editor", "Add Watermark", "Header and Footer",
-    "Page Numbers", "Fill Form", "Add Signature", "Scan Document to PDF"
+    "Page Numbers", "Fill Form", "Add Signature", "Edit Metadata", "Protect PDF", "Unlock PDF", "Scan Document to PDF"
   ];
   assert.deepEqual(tools.filter((tool) => tool.status !== "soon").map((tool) => tool.name), expectedReady);
   assert.equal(tools.find((tool) => tool.name === "Compress").status, "basic");
@@ -60,11 +60,43 @@ test("each non-soon catalog tool opens its real workflow", async () => {
   }
 });
 
+test("crop-pages opens as a real single-PDF workflow with crop state", async () => {
+  const { createInitialState, openTool, advanceWorkflow } = await loadAppState();
+  const opened = openTool(createInitialState(), "crop-pages");
+
+  assert.equal(opened.screen, "tool");
+  assert.equal(opened.activeTool, "crop-pages");
+  assert.equal(opened.step, 1);
+  assert.deepEqual(opened.files, []);
+  assert.equal(opened.cropScope, "all");
+  assert.equal(opened.cropPage, 1);
+  assert.deepEqual(opened.cropBox, { left: 0, top: 0, width: 1, height: 1 });
+  assert.equal(advanceWorkflow(opened).step, 2);
+});
+
 test("soon tools cannot be opened", async () => {
   const { createInitialState, openTool } = await loadAppState();
   const state = createInitialState();
 
-  assert.equal(openTool(state, "crop-pages"), state);
+  assert.equal(openTool(state, "resize-pages"), state);
+});
+
+test("security tools start with empty passwords and safe permission defaults", async () => {
+  const { createInitialState, openTool } = await loadAppState();
+
+  const protect = openTool(createInitialState(), "protect-with-password");
+  assert.equal(protect.screen, "tool");
+  assert.deepEqual(protect.files, []);
+  assert.equal(protect.protectPassword, "");
+  assert.equal(protect.protectConfirm, "");
+  assert.equal(protect.protectAllowPrinting, true);
+  assert.equal(protect.protectAllowCopying, true);
+
+  const unlock = openTool(createInitialState(), "unlock-pdf");
+  assert.equal(unlock.screen, "tool");
+  assert.deepEqual(unlock.files, []);
+  assert.equal(unlock.unlockPassword, "");
+  assert.equal(unlock.unlockQuality, "standard");
 });
 
 test("the responsive shell uses the mobile layout below 700px", async () => {

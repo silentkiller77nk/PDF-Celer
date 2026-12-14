@@ -4,7 +4,7 @@ import { icon } from "../icons.js";
 import { formatFileSize } from "../format.js";
 import { activeTool, escapeHtml, renderIconButton, toolIcon } from "../components.js";
 import { renderPagePicker } from "../components/page-picker.js";
-import { pageRangeForState, renderPageRangeField } from "../components/page-range.js";
+import { pageRangeForState, renderPageRangeField, validatePageRange } from "../components/page-range.js";
 import { signatureWorkspace } from "./signature.js";
 
 // Re-export the small helpers app.js needs alongside this screen module so the
@@ -19,6 +19,22 @@ const filters = [
   ["optimize", "Optimize"], ["edit", "Edit"], ["sign", "Sign and Fill"],
   ["security", "Security"], ["scan", "Scan"]
 ];
+
+function eyeIcon(visible) {
+  return `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${visible
+    ? '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/><path d="m4 4 16 16"/>'
+    : '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.6"/>'}</svg>`;
+}
+
+function passwordField({ id, label, value, visible, action, autocomplete, hint = "", error = "" }) {
+  return `<div class="field"><label for="${id}">${label}</label>
+    <div style="position:relative">
+      <input id="${id}" class="text-input" type="${visible ? "text" : "password"}" value="${escapeHtml(value ?? "")}" data-input="${id}" autocomplete="${autocomplete}" autocapitalize="off" spellcheck="false" style="min-height:44px;padding-right:48px">
+      <button class="icon-button" type="button" data-action="${action}" aria-label="${visible ? "Hide password" : "Show password"}" aria-pressed="${visible}" title="${visible ? "Hide password" : "Show password"}" style="position:absolute;right:4px;top:50%;transform:translateY(-50%)">${eyeIcon(visible)}</button>
+    </div>
+    ${error ? `<small style="color:var(--danger)">${escapeHtml(error)}</small>` : hint ? `<small class="muted">${hint}</small>` : ""}
+  </div>`;
+}
 
 export function toolCard(tool) {
   const badge = tool.status === "soon" ? '<span class="badge badge-soon">Soon</span>'
@@ -90,6 +106,29 @@ function splitOptions(state) {
           note: "Each comma-separated range becomes its own PDF."
         })
       : `<p class="muted">Each page becomes its own PDF. Multiple files are saved together as a ZIP.</p>`}`;
+}
+
+function cropOptions(state) {
+  const scope = state.cropScope ?? "all";
+  const pageCount = state.files.find((file) => !file.status || file.status === "ready")?.pages ?? 0;
+  return `<div class="field"><span class="field-title">Apply crop to</span>
+      <div class="choice-row">
+        ${[["all", "All pages"], ["current", "Current page"], ["range", "Page range"]].map(([value, label]) =>
+          `<button class="choice" type="button" data-setting="cropScope:${value}" aria-pressed="${scope === value}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    ${scope === "range"
+      ? renderPageRangeField({
+          label: "Pages",
+          toolId: "crop-pages",
+          value: state.pageRange ?? "",
+          pageCount,
+          placeholder: "e.g. 1-3, 5",
+          note: "The crop box is applied to these pages."
+        })
+      : `<p class="muted">The same crop box is applied to every page, or only to the page shown above.</p>`}
+    <p class="muted">Cropping changes page boxes only; text and vector content stay intact.</p>`;
 }
 
 function imageToPdfOptions(state) {
@@ -465,6 +504,141 @@ function compressOptions(state) {
       : ""}`;
 }
 
+function flattenOptions(state) {
+  const mode = state.flattenMode ?? "forms";
+  const quality = state.flattenQuality ?? "standard";
+  const fieldCount = state.flattenFieldCount ?? 0;
+  const formsDisabled = !(fieldCount > 0);
+  return `<div class="field"><span class="field-title">Detected content</span>
+      <p class="muted" style="margin:0">${fieldCount > 0
+        ? `<strong>${fieldCount} form field${fieldCount === 1 ? "" : "s"} found</strong>`
+        : "No interactive form fields found"}</p>
+    </div>
+    <div class="field"><span class="field-title">What to flatten</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="flattenMode:forms" aria-pressed="${mode === "forms"}" ${formsDisabled ? "disabled" : ""}>Form fields only</button>
+        <button class="choice" type="button" data-setting="flattenMode:full" aria-pressed="${mode === "full"}">Full visual flatten</button>
+      </div>
+      <small class="muted">${formsDisabled
+        ? "Form fields only is unavailable because this PDF has no interactive form fields — choose Full visual flatten."
+        : mode === "full"
+          ? "Converts every page to an image so forms, annotations, and stamps cannot be edited. Text will not be selectable."
+          : "Locks form field values into the page. Text stays selectable."}</small>
+    </div>
+    ${mode === "full"
+      ? `<div class="field"><span class="field-title">Quality</span>
+          <div class="choice-row">
+            <button class="choice" type="button" data-setting="flattenQuality:standard" aria-pressed="${quality === "standard"}">Standard · 150 DPI</button>
+            <button class="choice" type="button" data-setting="flattenQuality:high" aria-pressed="${quality === "high"}">High · 200 DPI</button>
+          </div>
+          <small class="muted">Higher DPI gives sharper images and larger files.</small>
+        </div>`
+      : ""}`;
+}
+
+function protectOptions(state) {
+  const password = String(state.protectPassword ?? "");
+  const confirm = String(state.protectConfirm ?? "");
+  const mismatch = confirm.length > 0 && confirm !== password;
+  const allowPrinting = state.protectAllowPrinting !== false;
+  const allowCopying = state.protectAllowCopying !== false;
+  return `${passwordField({
+    id: "protect-password",
+    label: "Password",
+    value: password,
+    visible: Boolean(state.protectShowPassword),
+    action: "toggle-protect-password",
+    autocomplete: "new-password",
+    hint: "This password is used only in this tab. It is never stored or uploaded."
+  })}
+    ${passwordField({
+      id: "protect-confirm",
+      label: "Confirm password",
+      value: confirm,
+      visible: Boolean(state.protectShowConfirm),
+      action: "toggle-protect-confirm",
+      autocomplete: "new-password",
+      hint: "Re-enter the same password.",
+      error: mismatch ? "Passwords do not match." : ""
+    })}
+    <div class="field"><span class="field-title">Permissions</span>
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px;cursor:pointer">
+        <input type="checkbox" data-toggle="protectAllowPrinting" ${allowPrinting ? "checked" : ""} style="width:18px;height:18px">
+        <span>Allow printing</span>
+      </label>
+      <label style="display:flex;align-items:center;gap:10px;min-height:44px;font-size:13px;cursor:pointer">
+        <input type="checkbox" data-toggle="protectAllowCopying" ${allowCopying ? "checked" : ""} style="width:18px;height:18px">
+        <span>Allow copying text</span>
+      </label>
+      <small class="muted">Editing is always restricted. Some viewers ignore PDF permissions; the password is the real protection.</small>
+    </div>
+    <div class="panel" style="padding:12px 14px;margin:0 0 4px;border-left:3px solid var(--tint-orange, #ff6b3d)">
+      <strong>128-bit password protection</strong>
+      <p class="muted" style="margin:6px 0 0">Uses the PDF Standard security handler (RC4, 128-bit). Text and vector content stay intact.</p>
+    </div>`;
+}
+
+function unlockOptions(state) {
+  const quality = state.unlockQuality ?? "standard";
+  return `${passwordField({
+    id: "unlock-password",
+    label: "PDF password",
+    value: state.unlockPassword ?? "",
+    visible: Boolean(state.unlockShowPassword),
+    action: "toggle-unlock-password",
+    autocomplete: "current-password",
+    hint: "The password is used only in this tab. It is never stored or uploaded."
+  })}
+    <div class="field"><span class="field-title">Image quality</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="unlockQuality:standard" aria-pressed="${quality === "standard"}">Standard · 150 DPI</button>
+        <button class="choice" type="button" data-setting="unlockQuality:high" aria-pressed="${quality === "high"}">High · 200 DPI</button>
+      </div>
+      <small class="muted">Higher DPI gives sharper pages and larger files.</small>
+    </div>
+    <div class="panel" style="padding:12px 14px;margin:0 0 4px;border-left:3px solid var(--tint-orange, #ff6b3d)">
+      <strong>Pages are rebuilt as images</strong>
+      <p class="muted" style="margin:6px 0 0">Removes the password by rebuilding pages as images. Text will not be selectable.</p>
+    </div>`;
+}
+
+function metadataOptions(state) {
+  const strip = Boolean(state.metaStrip);
+  const disabled = strip ? "disabled" : "";
+  return `<div class="field"><label for="meta-title">Title</label>
+      <input id="meta-title" class="text-input" type="text" value="${escapeHtml(state.metaTitle ?? "")}" data-input="meta-title" placeholder="Document title" ${disabled} style="min-height:44px">
+    </div>
+    <div class="field"><label for="meta-author">Author</label>
+      <input id="meta-author" class="text-input" type="text" value="${escapeHtml(state.metaAuthor ?? "")}" data-input="meta-author" placeholder="Author name" ${disabled} style="min-height:44px">
+    </div>
+    <div class="field"><label for="meta-subject">Subject</label>
+      <input id="meta-subject" class="text-input" type="text" value="${escapeHtml(state.metaSubject ?? "")}" data-input="meta-subject" placeholder="Subject" ${disabled} style="min-height:44px">
+    </div>
+    <div class="field"><label for="meta-keywords">Keywords</label>
+      <input id="meta-keywords" class="text-input" type="text" value="${escapeHtml(state.metaKeywords ?? "")}" data-input="meta-keywords" placeholder="Comma-separated keywords" ${disabled} style="min-height:44px">
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="field"><label for="meta-creator">Creator</label>
+        <input id="meta-creator" class="text-input" type="text" value="${escapeHtml(state.metaCreator ?? "")}" readonly disabled style="min-height:44px">
+      </div>
+      <div class="field"><label for="meta-producer">Producer</label>
+        <input id="meta-producer" class="text-input" type="text" value="${escapeHtml(state.metaProducer ?? "")}" readonly disabled style="min-height:44px">
+      </div>
+    </div>
+    <div class="field">
+      <label for="meta-strip" style="display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer">
+        <input id="meta-strip" type="checkbox" data-toggle="metaStrip" ${strip ? "checked" : ""} style="width:20px;height:20px">
+        <span>Remove all metadata (Privacy clean)</span>
+      </label>
+      ${strip
+        ? `<div class="panel" style="padding:12px 14px;margin:0 0 4px;border-left:3px solid var(--danger,#ff6b6b)">
+             <strong>All metadata will be cleared.</strong>
+             <p class="muted" style="margin:6px 0 0">Title, Author, Subject, Keywords, Creator, and Producer — including the hidden XMP metadata — will be removed. Pages and text stay intact.</p>
+           </div>`
+        : `<small class="muted">Creator and Producer are shown read-only. The privacy clean above removes them too.</small>`}
+    </div>`;
+}
+
 export function workflowOptions(state) {
   const id = activeTool(state).id;
   if (id === "merge") return mergeOptions(state);
@@ -476,12 +650,17 @@ export function workflowOptions(state) {
   if (id === "extract-pages") return `<p class="muted">Select the pages to extract into a new PDF.</p>`;
   if (id === "reorder-pages") return `<p class="muted">Select a page thumbnail and use the move buttons to change its order.</p>`;
   if (id === "insert-blank-page") return insertBlankOptions(state);
+  if (id === "crop-pages") return cropOptions(state);
   if (id === "page-numbers") return pageNumbersOptions(state);
   if (id === "add-watermark") return watermarkOptions(state);
   if (id === "header-and-footer") return headerFooterOptions(state);
   if (id === "pdf-to-text") return pdfToTextOptions(state);
   if (id === "text-to-pdf") return textToPdfOptions(state);
   if (id === "fill-form") return fillFormOptions(state);
+  if (id === "flatten-pdf") return flattenOptions(state);
+  if (id === "edit-metadata") return metadataOptions(state);
+  if (id === "protect-with-password") return protectOptions(state);
+  if (id === "unlock-pdf") return unlockOptions(state);
   if (id === "add-signature") {
     return `<p class="muted">Create a signature, then click the PDF page to place it. Drag to move it and use the corner handle or the − / + buttons to resize.</p>`;
   }
@@ -496,9 +675,6 @@ export function workflowOptions(state) {
   }
   if (id === "page-numbers") {
     return `<div class="field"><label for="number-position">Position</label><select id="number-position"><option>Bottom center</option><option>Bottom right</option><option>Top right</option></select></div><div class="field"><label for="number-start">Start at</label><input id="number-start" class="text-input" type="number" value="1"></div>`;
-  }
-  if (id === "protect-with-password") {
-    return `<div class="field"><label for="password-demo">Password</label><input id="password-demo" class="text-input" type="password" placeholder="Demo only — not applied"></div>`;
   }
   if (id === "fill-form") {
     return `<div class="field"><span class="field-title">Preview options</span><label><input type="checkbox" checked> Keep original layout</label><label><input type="checkbox"> Add a date</label></div>`;
@@ -524,10 +700,13 @@ export function fileRows(state) {
       ? `<button class="icon-button" type="button" data-action="move-file-up:${index}" aria-label="Move up" title="Move up" ${index === 0 ? "disabled" : ""}>${icon("up")}</button>
          <button class="icon-button" type="button" data-action="move-file-down:${index}" aria-label="Move down" title="Move down" ${index === state.files.length - 1 ? "disabled" : ""}>${icon("down")}</button>`
       : "";
+    const badgeLabel = file.status === "not-protected"
+      ? "Not protected"
+      : file.status === "encrypted" || file.status === "unsupported" ? "Unsupported" : "Skipped";
     return `<div class="file-row">${leading}
       <span class="file-row-copy"><strong>${escapeHtml(file.name)}</strong><small${failed ? ' style="color:var(--danger)"' : ""}>${escapeHtml(meta)}</small></span>
       ${failed
-        ? `<span class="badge" style="background:rgba(255,107,107,.12);color:var(--danger)">${file.status === "encrypted" || file.status === "unsupported" ? "Unsupported" : "Skipped"}</span>`
+        ? `<span class="badge" style="background:rgba(255,107,107,.12);color:var(--danger)">${badgeLabel}</span>`
         : reorderButtons}
       ${renderIconButton(`remove-file:${index}`, "Remove file", "close")}
     </div>`;
@@ -546,12 +725,17 @@ function stepCopy(tool, step) {
     if (tool.id === "extract-pages") return "Choose the PDF you want to extract pages from.";
     if (tool.id === "reorder-pages") return "Choose the PDF whose pages you want to reorder.";
     if (tool.id === "insert-blank-page") return "Choose the PDF where you want to insert blank pages.";
+    if (tool.id === "crop-pages") return "Choose the PDF you want to crop.";
     if (tool.id === "page-numbers") return "Choose the PDF you want to add page numbers to.";
     if (tool.id === "add-watermark") return "Choose the PDF you want to add a watermark to.";
     if (tool.id === "header-and-footer") return "Choose the PDF you want to add headers and footers to.";
     if (tool.id === "pdf-to-text") return "Choose the PDF you want to extract text from.";
     if (tool.id === "text-to-pdf") return "Type or paste English or Tamil text, or import a .txt file.";
     if (tool.id === "fill-form") return "Choose a PDF with fillable AcroForm fields.";
+    if (tool.id === "flatten-pdf") return "Choose the PDF you want to flatten.";
+    if (tool.id === "edit-metadata") return "Choose the PDF whose metadata you want to view or edit.";
+    if (tool.id === "protect-with-password") return "Choose the PDF you want to password-protect.";
+    if (tool.id === "unlock-pdf") return "Choose a password-protected PDF. You will enter its password in the next step.";
     if (tool.id === "add-signature") return "Choose the PDF you want to sign.";
     if (tool.id === "open-in-editor") return "Choose the PDF you want to add text, marks, highlights, drawings, or images to.";
     return "Choose the files for this demo workflow.";
@@ -566,12 +750,17 @@ function stepCopy(tool, step) {
   if (tool.id === "extract-pages") return "Select the pages you want to extract.";
   if (tool.id === "reorder-pages") return "Arrange pages in your preferred order.";
   if (tool.id === "insert-blank-page") return "Choose where to insert blank pages, how many, and the page size.";
+  if (tool.id === "crop-pages") return "Drag the corners to set the crop box.";
   if (tool.id === "page-numbers") return "Choose position, format, and page range.";
   if (tool.id === "add-watermark") return "Set watermark text, style, and page range.";
   if (tool.id === "header-and-footer") return "Set header and footer text, tokens, and page range.";
   if (tool.id === "pdf-to-text") return "Choose page range and header options.";
   if (tool.id === "text-to-pdf") return "Choose page size, font size, margins, and optional title.";
   if (tool.id === "fill-form") return "Fill in the form fields and choose whether to flatten.";
+  if (tool.id === "flatten-pdf") return "Choose what to flatten and the output quality.";
+  if (tool.id === "edit-metadata") return "Edit the metadata fields or remove them all.";
+  if (tool.id === "protect-with-password") return "Set a password and choose what the document allows.";
+  if (tool.id === "unlock-pdf") return "Enter the current password and choose the image quality.";
   if (tool.id === "add-signature") return "Create a signature, then click the page to place it.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
@@ -579,7 +768,7 @@ function stepCopy(tool, step) {
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
 const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
-const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "open-in-editor", "add-signature", "scan-document-to-pdf", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "flatten-pdf", "edit-metadata", "protect-with-password", "unlock-pdf", "open-in-editor", "add-signature", "scan-document-to-pdf", "crop-pages", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function fillableFieldCount(state) {
   return (state.formFields ?? []).filter((field) => !field.readOnly).length;
@@ -696,8 +885,24 @@ export function isWorkflowActionDisabled(state) {
     return readyFiles[0].pages < 1 || !(state.reorderOrder?.length ?? readyFiles[0].pages);
   }
   if (state.activeTool === "insert-blank-page") return false;
+  if (state.activeTool === "crop-pages") {
+    if ((state.cropScope ?? "all") !== "range") return false;
+    const cropValidation = validatePageRange("crop-pages", String(state.pageRange ?? ""), readyFiles[0].pages ?? 0);
+    return Boolean(cropValidation.error) || cropValidation.pages.length === 0;
+  }
   if (state.activeTool === "fill-form") {
     return fillableFieldCount(state) === 0;
+  }
+  if (state.activeTool === "flatten-pdf") {
+    return (state.flattenMode ?? "forms") === "forms" && !(state.flattenFieldCount > 0);
+  }
+  if (state.activeTool === "edit-metadata") return false;
+  if (state.activeTool === "protect-with-password") {
+    const password = String(state.protectPassword ?? "");
+    return !password.trim() || password !== String(state.protectConfirm ?? "");
+  }
+  if (state.activeTool === "unlock-pdf") {
+    return !String(state.unlockPassword ?? "").trim();
   }
   if (state.activeTool === "add-signature") {
     return (state.signaturePlacements ?? []).length === 0;
@@ -727,7 +932,7 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "open-in-editor" || tool.id === "add-signature" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "flatten-pdf" || tool.id === "edit-metadata" || tool.id === "protect-with-password" || tool.id === "unlock-pdf" || tool.id === "open-in-editor" || tool.id === "add-signature" || tool.id === "crop-pages" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
@@ -735,7 +940,12 @@ export function toolScreen(state) {
         : tool.id === "pdf-to-text" ? "Extract Text"
           : tool.id === "text-to-pdf" ? "Create PDF"
             : tool.id === "fill-form" ? "Save Filled PDF"
-              : tool.id === "add-signature" ? "Save Signed PDF"
+                  : tool.id === "add-signature" ? "Save Signed PDF"
+                   : tool.id === "crop-pages" ? "Crop PDF"
+                     : tool.id === "flatten-pdf" ? "Flatten PDF"
+                       : tool.id === "edit-metadata" ? (state.metaStrip ? "Remove Metadata" : "Save Metadata")
+                         : tool.id === "protect-with-password" ? "Protect PDF"
+                           : tool.id === "unlock-pdf" ? "Unlock PDF"
                 : realTool ? "Create files" : "Create preview";
   const addLabel = tool.id === "merge" ? "Add PDFs"
     : singlePdf ? "Choose PDF"
@@ -747,9 +957,19 @@ export function toolScreen(state) {
     : "Your files are processed locally and never uploaded.";
   const sideStep2Copy = tool.id === "pdf-to-image" || tool.id === "pdf-to-text"
     ? "Everything runs in your browser with PDF.js."
-    : tool.id === "compress"
-      ? "Lossless uses pdf-lib; Strong renders pages with PDF.js. Everything stays on this device."
-      : "Everything runs in your browser with pdf-lib.";
+    : tool.id === "crop-pages"
+      ? "Preview renders with PDF.js; cropping uses pdf-lib and stays on this device."
+       : tool.id === "compress"
+       ? "Lossless uses pdf-lib; Strong renders pages with PDF.js. Everything stays on this device."
+       : tool.id === "flatten-pdf"
+       ? "Form fields only uses pdf-lib and keeps text selectable; Full visual flatten renders one page at a time with PDF.js. Everything stays on this device."
+       : tool.id === "edit-metadata"
+       ? "Metadata is read and written locally with pdf-lib. Nothing is uploaded."
+       : tool.id === "protect-with-password"
+       ? "The file is encrypted locally with the PDF Standard security handler (RC4, 128-bit). Nothing is uploaded."
+       : tool.id === "unlock-pdf"
+       ? "Pages are rendered one at a time with PDF.js and rebuilt as images locally. Nothing is uploaded."
+       : "Everything runs in your browser with pdf-lib.";
   const passwordPrompt = state.pdfPasswordRequired ? `<div class="modal-backdrop"><form class="dialog" data-viewer-password-form role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
     <h2 id="pdf-password-title">Password required</h2>
     <p>This PDF is protected. Enter its password to open it.</p>
@@ -770,9 +990,11 @@ export function toolScreen(state) {
     ? `${textToPdfEditor(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
     : tool.id === "fill-form"
       ? `${fillFormFieldsView(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
-      : tool.id === "add-signature"
-        ? `${signatureWorkspace(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
-        : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
+       : tool.id === "add-signature"
+         ? `${signatureWorkspace(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
+       : tool.id === "crop-pages"
+         ? `<div data-crop-root></div>${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
+       : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
   return `<section class="tool-flow screen-enter">
     <button class="back-link" type="button" data-action="back-workflow">${icon("back")} All tools</button>
     <h1 class="page-heading">${escapeHtml(tool.name)}</h1>${stepper(state)}
@@ -806,22 +1028,27 @@ export function processingScreen(state) {
             : tool.id === "delete-pages" ? "Deleting pages"
               : tool.id === "extract-pages" ? "Extracting pages"
                 : tool.id === "reorder-pages" ? "Reordering pages"
-                  : tool.id === "insert-blank-page" ? "Inserting blank pages"
+                   : tool.id === "insert-blank-page" ? "Inserting blank pages"
+                     : tool.id === "crop-pages" ? "Cropping your PDF"
                     : tool.id === "page-numbers" ? "Adding page numbers"
                       : tool.id === "add-watermark" ? "Adding watermark"
                         : tool.id === "header-and-footer" ? "Adding header and footer"
                           : tool.id === "compress" ? "Compressing your PDF"
                           : tool.id === "pdf-to-text" ? "Extracting text"
                             : tool.id === "text-to-pdf" ? "Creating your PDF"
-                              : tool.id === "fill-form" ? "Filling PDF form"
-                                : tool.id === "add-signature" ? "Placing your signature"
+                                 : tool.id === "fill-form" ? "Filling PDF form"
+                                   : tool.id === "flatten-pdf" ? "Flattening your PDF"
+                                     : tool.id === "edit-metadata" ? "Updating metadata"
+                                 : tool.id === "protect-with-password" ? "Protecting your PDF"
+                                   : tool.id === "unlock-pdf" ? "Unlocking your PDF"
+                                 : tool.id === "add-signature" ? "Placing your signature"
                                   : tool.id === "scan-document-to-pdf" ? "Creating your scanned PDF"
                                     : "Preparing your preview";
   const copy = real
     ? "Processing happens locally on this device. Keep this tab open."
     : `This demo is simulating the ${escapeHtml(tool.name.toLowerCase())} workflow.`;
   return `<section class="result-card panel screen-enter">
-    <span class="drop-icon">${icon(tool.id === "split" ? "split" : tool.id === "merge" ? "merge" : tool.id === "image-to-pdf" || tool.id === "pdf-to-image" ? "image" : "file", "", 25)}</span>
+    <span class="drop-icon">${icon(tool.id === "split" ? "split" : tool.id === "merge" ? "merge" : tool.id === "image-to-pdf" || tool.id === "pdf-to-image" ? "image" : tool.id === "protect-with-password" ? "lock" : tool.id === "unlock-pdf" ? "shield" : "file", "", 25)}</span>
     <h1 class="page-heading" style="font-size:25px;margin:10px 0">${title}</h1>
     <p class="muted">${copy}</p>
     <div class="processing"><div class="progress-track"><div class="progress-fill" style="width:${state.progress ?? 0}%"></div></div><p class="mono">${state.progress ?? 0}%</p></div>
@@ -852,6 +1079,22 @@ function realResultMeta(result) {
   if (result.kind === "add-signature") {
     return `${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} placed · ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"} signed`;
   }
+  if (result.kind === "crop-pages") {
+    return `${result.croppedCount} of ${result.pageCount} page${result.pageCount === 1 ? "" : "s"} cropped`;
+  }
+  if (result.kind === "flatten-pdf") {
+    const modeLabel = result.mode === "full" ? `Full visual flatten · ${result.dpi} DPI` : "Form fields only";
+    return `${modeLabel} · ${result.flattenedPages ?? result.pageCount} page${(result.flattenedPages ?? result.pageCount) === 1 ? "" : "s"} flattened · ${pages}`;
+  }
+  if (result.kind === "edit-metadata") {
+    return `${result.action === "strip" ? "All metadata stripped" : "Metadata updated"} · ${pages}`;
+  }
+  if (result.kind === "protect-with-password") {
+    return `${result.encryption} · ${result.allowPrinting ? "Printing allowed" : "Printing blocked"} · ${result.allowCopying ? "Copying allowed" : "Copying blocked"} · ${pages}`;
+  }
+  if (result.kind === "unlock-pdf") {
+    return `${result.dpi} DPI page images · ${pages}`;
+  }
   if (result.multiFile) return `${result.outputs.length} PDFs · ${pages} in total`;
   return `1 PDF · ${pages}`;
 }
@@ -881,8 +1124,13 @@ export function resultScreen(state) {
         : result.kind === "pdf-to-image" ? (result.multiFile ? "Your images are ready" : "Your image is ready")
           : result.kind === "pdf-to-text" ? "Your extracted text is ready"
             : result.kind === "split" ? "Your split files are ready"
-              : result.kind === "add-signature" ? "Your signed PDF is ready"
-                : result.kind === "scan-document-to-pdf" ? "Your scanned PDF is ready"
+       : result.kind === "add-signature" ? "Your signed PDF is ready"
+        : result.kind === "crop-pages" ? "Your cropped PDF is ready"
+        : result.kind === "flatten-pdf" ? "Your flattened PDF is ready"
+          : result.kind === "edit-metadata" ? (result.action === "strip" ? "Your cleaned PDF is ready" : "Your updated PDF is ready")
+          : result.kind === "protect-with-password" ? "Your protected PDF is ready"
+            : result.kind === "unlock-pdf" ? "Your unlocked PDF is ready"
+          : result.kind === "scan-document-to-pdf" ? "Your scanned PDF is ready"
                   : "Your updated PDF is ready";
   const subtitle = !real ? "This is a fake success result. No PDF was changed."
     : result.kind === "merge" ? "Pages were copied in file order."
@@ -898,8 +1146,17 @@ export function resultScreen(state) {
                   : result.kind === "add-watermark" ? `Added watermark to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                     : result.kind === "header-and-footer" ? `Added header and footer to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
                       : result.kind === "fill-form" ? (result.flattened ? "Form fields were filled and flattened into the page." : "Form fields were filled and remain editable.")
-                        : result.kind === "add-signature" ? `Placed ${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} on ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"}.`
-                          : result.kind === "scan-document-to-pdf" ? "Scanned pages were cropped, enhanced, and combined into a PDF locally."
+                         : result.kind === "add-signature" ? `Placed ${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} on ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"}.`
+                            : result.kind === "crop-pages" ? `Cropped ${result.croppedCount} of ${result.pageCount} page${result.pageCount === 1 ? "" : "s"} locally.`
+                            : result.kind === "flatten-pdf" ? (result.mode === "full"
+                              ? `Every page was rendered to an image at ${result.dpi} DPI, so forms, annotations, and stamps can no longer be edited. Text is not selectable.`
+                              : "Form field values were locked into the page. Text stays selectable.")
+                            : result.kind === "edit-metadata" ? (result.action === "strip"
+                              ? "All metadata was stripped, including Creator, Producer, and hidden XMP metadata. Pages and text are unchanged."
+                              : "Metadata was updated. Pages and text are unchanged.")
+                           : result.kind === "protect-with-password" ? "The PDF now requires the password to open. 128-bit RC4 encryption keeps text and vectors intact; permissions follow the PDF standard."
+                             : result.kind === "unlock-pdf" ? `Every page was rebuilt as a ${result.dpi} DPI image, so the password is gone and text is not selectable.`
+                           : result.kind === "scan-document-to-pdf" ? "Scanned pages were cropped, enhanced, and combined into a PDF locally."
                             : "Your PDF pages were updated locally.";
   const name = real ? result.name : state.outputName;
   const meta = real
@@ -953,9 +1210,9 @@ export function resultScreen(state) {
     ${scaleNote}${compressNote}${failures}${outputs}${textPreview}
     <div class="result-actions">
       ${real && result.kind === "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="copy-text">${icon("file")}Copy text</button>` : ""}
-      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : real && result.kind === "add-signature" ? "Save Signed PDF" : "Save"}</button>
+      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : real && result.kind === "add-signature" ? "Save Signed PDF" : real && result.kind === "crop-pages" ? "Save cropped PDF" : real && result.kind === "protect-with-password" ? "Save protected PDF" : real && result.kind === "unlock-pdf" ? "Save unlocked PDF" : "Save"}</button>
       ${real ? "" : `<button class="button button-secondary" type="button" data-action="share-result">${icon("arrow")}Share</button>`}
-      ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" && result.kind !== "scan-document-to-pdf" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
+      ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" && result.kind !== "scan-document-to-pdf" && result.kind !== "protect-with-password" && result.kind !== "unlock-pdf" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
       <button class="button button-quiet" type="button" data-action="do-another">Do another</button>
     </div>
   </section>`;

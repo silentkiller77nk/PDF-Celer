@@ -193,3 +193,29 @@
   .recent-card:hover, .tool-card:hover, .quick-tile:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
   .dialog { max-height: min(90vh, 760px); overflow: auto; }
 }
+
+.crop-app { display: grid; gap: 12px; margin: 14px 0; }
+.crop-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.crop-page-label { min-width: 92px; text-align: center; color: var(--muted); font-weight: 600; }
+.crop-stage { display: grid; justify-items: center; min-width: 0; padding: 12px; overflow: auto; background: var(--surface-2, var(--surface-raised)); }
+.crop-frame { position: relative; display: inline-block; max-width: 100%; line-height: 0; border-radius: 4px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); background: #fff; }
+.crop-frame canvas { display: block; width: 100%; height: auto; max-height: min(62vh, 620px); }
+.crop-layer { position: absolute; inset: 0; }
+.crop-selection { position: absolute; border: 2px solid var(--accent); box-shadow: 0 0 0 9999px rgba(0, 0, 0, .54); }
+.crop-handle { position: absolute; z-index: 2; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; cursor: pointer; touch-action: none; }
+.crop-handle::after { content: ""; position: absolute; width: 15px; height: 15px; border: 3px solid var(--accent); background: #fff; }
+.crop-handle-nw { left: 0; top: 0; transform: translate(-50%, -50%); cursor: nwse-resize; }
+.crop-handle-nw::after { left: 13px; top: 13px; border-right: 0; border-bottom: 0; }
+.crop-handle-ne { right: 0; top: 0; transform: translate(50%, -50%); cursor: nesw-resize; }
+.crop-handle-ne::after { right: 13px; top: 13px; border-left: 0; border-bottom: 0; }
+.crop-handle-sw { left: 0; bottom: 0; transform: translate(-50%, 50%); cursor: nesw-resize; }
+.crop-handle-sw::after { left: 13px; bottom: 13px; border-right: 0; border-top: 0; }
+.crop-handle-se { right: 0; bottom: 0; transform: translate(50%, 50%); cursor: nwse-resize; }
+.crop-handle-se::after { right: 13px; bottom: 13px; border-left: 0; border-top: 0; }
+.crop-loading { position: absolute; margin: 0; }
+.crop-insets { display: grid; gap: 10px; padding: 14px; }
+.crop-inset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.crop-inset { display: grid; gap: 4px; min-width: 0; color: var(--muted); font-size: 12px; }
+.crop-inset > span { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.crop-inset output { color: var(--text); font-variant-numeric: tabular-nums; }
+.crop-inset input[type="range"] { width: 100%; min-width: 0; min-height: 44px; margin: 0; accent-color: var(--accent); }

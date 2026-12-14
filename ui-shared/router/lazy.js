@@ -6,7 +6,8 @@ const screenLoaders = {
   viewer: () => import("../screens/viewer.js"),
   editor: () => import("../screens/editor.js"),
   scan: () => import("../screens/scan.js"),
-  pages: () => import("../screens/pages-manager.js")
+  pages: () => import("../screens/pages-manager.js"),
+  crop: () => import("../screens/crop.js")
 };
 
 const modules = new Map();

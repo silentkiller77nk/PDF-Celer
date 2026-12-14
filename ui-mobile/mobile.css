@@ -128,4 +128,11 @@
   .scan-page-actions, .scan-add-row { grid-template-columns: 1fr; }
   .scan-create-button { position: sticky; bottom: calc(64px + 8px + env(safe-area-inset-bottom, 0px)); z-index: 4; }
   .scan-privacy { margin-top: 14px; }
+  .crop-toolbar { gap: 6px; }
+  .crop-toolbar .button { flex: 0 0 auto; min-height: 44px; padding: 0 10px; }
+  .crop-page-label { flex: 1; min-width: 0; font-size: 12px; }
+  .crop-stage { padding: 8px; }
+  .crop-frame canvas { max-height: 44vh; }
+  .crop-inset-grid { grid-template-columns: 1fr; gap: 6px; }
+  .crop-insets { padding: 12px; }
 }
