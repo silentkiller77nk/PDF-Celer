@@ -65,6 +65,9 @@ const TEXT_TOOLS = new Set([
 ]);
 
 const CROP_TOOLS = new Set(["crop-pages"]);
+const RESIZE_TOOLS = new Set(["resize-pages"]);
+const RUBBER_STAMP_TOOLS = new Set(["stamps"]);
+const COMMENT_TOOLS = new Set(["comments"]);
 
 export function openTool(state, toolId) {
   const tool = tools.find((item) => item.id === toolId);
@@ -103,7 +106,10 @@ export function openTool(state, toolId) {
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
     || TEXT_TOOLS.has(toolId)
-    || CROP_TOOLS.has(toolId);
+    || CROP_TOOLS.has(toolId)
+    || RESIZE_TOOLS.has(toolId)
+    || RUBBER_STAMP_TOOLS.has(toolId)
+    || COMMENT_TOOLS.has(toolId);
   return {
     ...state,
     screen: "tool",
@@ -159,6 +165,39 @@ export function openTool(state, toolId) {
           cropPage: 1,
           cropBox: { left: 0, top: 0, width: 1, height: 1 },
           pageRange: ""
+        }
+      : {}),
+    ...(RESIZE_TOOLS.has(toolId)
+      ? {
+          resizePreset: "a4",
+          resizeCustomWidth: 210,
+          resizeCustomHeight: 297,
+          resizeOrientation: "auto",
+          resizeFit: "fit",
+          resizeScope: "all",
+          pageRange: "all"
+        }
+      : {}),
+    ...(RUBBER_STAMP_TOOLS.has(toolId)
+      ? {
+          stampPreset: "approved",
+          stampCustomText: "",
+          stampColor: "red",
+          stampPosition: "top-right",
+          stampOpacity: 0.75,
+          stampAngle: -15,
+          stampBorder: "double",
+          stampScope: "all",
+          pageRange: "all"
+        }
+      : {}),
+    ...(COMMENT_TOOLS.has(toolId)
+      ? {
+          commentPage: 1,
+          commentColor: "yellow",
+          commentAuthor: "",
+          commentSelectedId: null,
+          comments: []
         }
       : {}),
     ...(usesRealFiles ? { files: [] } : {})

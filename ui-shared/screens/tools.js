@@ -131,6 +131,137 @@ function cropOptions(state) {
     <p class="muted">Cropping changes page boxes only; text and vector content stay intact.</p>`;
 }
 
+function commentsOptions(state) {
+  const ready = (state.comments ?? []).filter((comment) => String(comment.text ?? "").trim()).length;
+  return `<p class="muted">Click the page preview to place a numbered sticky note. Each note keeps its own text, author, and color.</p>
+    <p class="muted" data-comments-count>${ready ? `<strong>${ready}</strong> comment${ready === 1 ? "" : "s"} ready to save.` : "Add at least one comment to save the PDF."}</p>`;
+}
+
+function resizeOptions(state) {
+  const preset = state.resizePreset ?? "a4";
+  const orientation = state.resizeOrientation ?? "auto";
+  const fit = state.resizeFit ?? "fit";
+  const scope = state.resizeScope ?? "all";
+  const pageCount = state.files.find((file) => !file.status || file.status === "ready")?.pages ?? 0;
+  const presets = [["a4", "A4"], ["letter", "Letter"], ["legal", "Legal"], ["a5", "A5"], ["custom", "Custom"]];
+  return `<div class="field"><span class="field-title">Page size</span>
+      <div class="choice-row">
+        ${presets.map(([value, label]) =>
+          `<button class="choice" type="button" data-setting="resizePreset:${value}" aria-pressed="${preset === value}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    ${preset === "custom"
+      ? `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div class="field"><label for="resize-custom-width">Width (mm)</label><input id="resize-custom-width" class="text-input" type="number" min="50" max="1500" step="1" value="${escapeHtml(state.resizeCustomWidth ?? 210)}" data-input="resize-custom-width"></div>
+          <div class="field"><label for="resize-custom-height">Height (mm)</label><input id="resize-custom-height" class="text-input" type="number" min="50" max="1500" step="1" value="${escapeHtml(state.resizeCustomHeight ?? 297)}" data-input="resize-custom-height"></div>
+        </div>
+        <small class="muted">Width and height must be between 50 and 1500 mm.</small>`
+      : ""}
+    <div class="field"><span class="field-title">Orientation</span>
+      <div class="choice-row">
+        ${[["auto", "Auto"], ["portrait", "Portrait"], ["landscape", "Landscape"]].map(([value, label]) =>
+          `<button class="choice" type="button" data-setting="resizeOrientation:${value}" aria-pressed="${orientation === value}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Scaling</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="resizeFit:fit" aria-pressed="${fit === "fit"}">Fit whole page</button>
+        <button class="choice" type="button" data-setting="resizeFit:fill" aria-pressed="${fit === "fill"}">Fill page</button>
+      </div>
+      <small class="muted">${fit === "fill" ? "Content is scaled up to fill the new page and may be cropped at the edges." : "Every page is scaled down to fit inside the new page with no cropping."}</small>
+    </div>
+    <div class="field"><span class="field-title">Pages</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="resizeScope:all" aria-pressed="${scope === "all"}">All pages</button>
+        <button class="choice" type="button" data-setting="resizeScope:range" aria-pressed="${scope === "range"}">Page range</button>
+      </div>
+    </div>
+    ${scope === "range"
+      ? renderPageRangeField({
+          label: "Pages",
+          toolId: "resize-pages",
+          value: state.pageRange ?? "all",
+          pageCount,
+          placeholder: "all or 1-3, 5",
+          note: "Only these pages are resized; every other page is copied unchanged."
+        })
+      : ""}`;
+}
+
+function stampsOptions(state) {
+  const preset = state.stampPreset ?? "approved";
+  const color = state.stampColor ?? "red";
+  const position = state.stampPosition ?? "top-right";
+  const border = state.stampBorder ?? "double";
+  const angle = Number(state.stampAngle ?? -15);
+  const opacity = Math.round((Number(state.stampOpacity ?? 0.75) || 0.75) * 100);
+  const scope = state.stampScope ?? "all";
+  const pageCount = state.files.find((file) => !file.status || file.status === "ready")?.pages ?? 0;
+  const presets = [
+    ["approved", "APPROVED"], ["confidential", "CONFIDENTIAL"], ["draft", "DRAFT"], ["paid", "PAID"],
+    ["final", "FINAL"], ["void", "VOID"], ["copy", "COPY"], ["custom", "Custom"]
+  ];
+  const colors = [
+    ["red", "#DC2626", "Red"], ["green", "#16A34A", "Green"], ["blue", "#2563EB", "Blue"], ["dark", "#111827", "Dark"]
+  ];
+  return `<div class="field"><span class="field-title">Stamp text</span>
+      <div class="choice-row">
+        ${presets.map(([value, label]) =>
+          `<button class="choice" type="button" data-setting="stampPreset:${value}" aria-pressed="${preset === value}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    ${preset === "custom"
+      ? `<div class="field"><label for="stamp-custom-text">Custom text</label><input id="stamp-custom-text" class="text-input" value="${escapeHtml(state.stampCustomText ?? "")}" data-input="stamp-custom-text" placeholder="e.g. REVIEWED" maxlength="80"></div>`
+      : ""}
+    <div class="field"><span class="field-title">Color</span>
+      <div class="choice-row">
+        ${colors.map(([value, hex, label]) =>
+          `<button class="choice stamp-color-choice" type="button" data-setting="stampColor:${value}" aria-pressed="${color === value}" aria-label="${label} stamp color" style="--stamp-swatch:${hex}"><span class="stamp-swatch" aria-hidden="true"></span>${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Position</span>
+      <div class="choice-row">
+        ${[["top-right", "Top right"], ["top-left", "Top left"], ["center", "Center"], ["bottom-right", "Bottom right"], ["bottom-left", "Bottom left"]].map(([value, label]) =>
+          `<button class="choice" type="button" data-setting="stampPosition:${value}" aria-pressed="${position === value}">${label}</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Border</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="stampBorder:double" aria-pressed="${border === "double"}">Double</button>
+        <button class="choice" type="button" data-setting="stampBorder:rounded" aria-pressed="${border === "rounded"}">Rounded</button>
+      </div>
+    </div>
+    <div class="field"><label for="stamp-opacity">Opacity <span class="mono">${opacity}%</span></label><input id="stamp-opacity" type="range" min="30" max="100" step="5" value="${opacity}" data-input="stamp-opacity"></div>
+    <div class="field"><span class="field-title">Tilt</span>
+      <div class="choice-row">
+        ${[-15, 0, -30].map((value) =>
+          `<button class="choice" type="button" data-setting="stampAngle:${value}" aria-pressed="${angle === value}">${value}°</button>`
+        ).join("")}
+      </div>
+    </div>
+    <div class="field"><span class="field-title">Pages</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="stampScope:all" aria-pressed="${scope === "all"}">All pages</button>
+        <button class="choice" type="button" data-setting="stampScope:first" aria-pressed="${scope === "first"}">First page</button>
+        <button class="choice" type="button" data-setting="stampScope:range" aria-pressed="${scope === "range"}">Page range</button>
+      </div>
+    </div>
+    ${scope === "range"
+      ? renderPageRangeField({
+          label: "Pages",
+          toolId: "stamps",
+          value: state.pageRange ?? "all",
+          pageCount,
+          placeholder: "all or 1-3, 5"
+        })
+      : ""}`;
+}
+
 function imageToPdfOptions(state) {
   const pageSize = state.imagePageSize ?? "fit";
   const orientation = state.imageOrientation ?? "auto";
@@ -651,6 +782,9 @@ export function workflowOptions(state) {
   if (id === "reorder-pages") return `<p class="muted">Select a page thumbnail and use the move buttons to change its order.</p>`;
   if (id === "insert-blank-page") return insertBlankOptions(state);
   if (id === "crop-pages") return cropOptions(state);
+  if (id === "resize-pages") return resizeOptions(state);
+  if (id === "stamps") return stampsOptions(state);
+  if (id === "comments") return commentsOptions(state);
   if (id === "page-numbers") return pageNumbersOptions(state);
   if (id === "add-watermark") return watermarkOptions(state);
   if (id === "header-and-footer") return headerFooterOptions(state);
@@ -726,6 +860,9 @@ function stepCopy(tool, step) {
     if (tool.id === "reorder-pages") return "Choose the PDF whose pages you want to reorder.";
     if (tool.id === "insert-blank-page") return "Choose the PDF where you want to insert blank pages.";
     if (tool.id === "crop-pages") return "Choose the PDF you want to crop.";
+    if (tool.id === "resize-pages") return "Choose the PDF whose page size you want to change.";
+    if (tool.id === "stamps") return "Choose the PDF you want to stamp.";
+    if (tool.id === "comments") return "Choose the PDF you want to add comments to.";
     if (tool.id === "page-numbers") return "Choose the PDF you want to add page numbers to.";
     if (tool.id === "add-watermark") return "Choose the PDF you want to add a watermark to.";
     if (tool.id === "header-and-footer") return "Choose the PDF you want to add headers and footers to.";
@@ -751,6 +888,9 @@ function stepCopy(tool, step) {
   if (tool.id === "reorder-pages") return "Arrange pages in your preferred order.";
   if (tool.id === "insert-blank-page") return "Choose where to insert blank pages, how many, and the page size.";
   if (tool.id === "crop-pages") return "Drag the corners to set the crop box.";
+  if (tool.id === "resize-pages") return "Choose a page size, orientation, scaling, and pages.";
+  if (tool.id === "stamps") return "Choose stamp text, color, position, border, tilt, and pages.";
+  if (tool.id === "comments") return "Click the page to place notes, then add text, author, and color.";
   if (tool.id === "page-numbers") return "Choose position, format, and page range.";
   if (tool.id === "add-watermark") return "Set watermark text, style, and page range.";
   if (tool.id === "header-and-footer") return "Set header and footer text, tokens, and page range.";
@@ -768,7 +908,11 @@ function stepCopy(tool, step) {
 const PAGE_TOOLS = new Set(["rotate-pages", "delete-pages", "extract-pages", "reorder-pages", "insert-blank-page"]);
 const STAMP_TOOLS = new Set(["page-numbers", "add-watermark", "header-and-footer"]);
 const TEXT_TOOLS = new Set(["pdf-to-text", "text-to-pdf"]);
-const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "flatten-pdf", "edit-metadata", "protect-with-password", "unlock-pdf", "open-in-editor", "add-signature", "scan-document-to-pdf", "crop-pages", ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const CROP_TOOLS = new Set(["crop-pages"]);
+const RESIZE_TOOLS = new Set(["resize-pages"]);
+const RUBBER_STAMP_TOOLS = new Set(["stamps"]);
+const COMMENT_TOOLS = new Set(["comments"]);
+const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "flatten-pdf", "edit-metadata", "protect-with-password", "unlock-pdf", "open-in-editor", "add-signature", "scan-document-to-pdf", ...CROP_TOOLS, ...RESIZE_TOOLS, ...RUBBER_STAMP_TOOLS, ...COMMENT_TOOLS, ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function fillableFieldCount(state) {
   return (state.formFields ?? []).filter((field) => !field.readOnly).length;
@@ -890,6 +1034,33 @@ export function isWorkflowActionDisabled(state) {
     const cropValidation = validatePageRange("crop-pages", String(state.pageRange ?? ""), readyFiles[0].pages ?? 0);
     return Boolean(cropValidation.error) || cropValidation.pages.length === 0;
   }
+  if (state.activeTool === "resize-pages") {
+    if ((state.resizePreset ?? "a4") === "custom") {
+      const width = Number(state.resizeCustomWidth);
+      const height = Number(state.resizeCustomHeight);
+      if (!Number.isFinite(width) || width < 50 || width > 1500 || !Number.isFinite(height) || height < 50 || height > 1500) {
+        return true;
+      }
+    }
+    if ((state.resizeScope ?? "all") === "range") {
+      const resizeValidation = validatePageRange("resize-pages", String(state.pageRange ?? ""), readyFiles[0].pages ?? 0);
+      return Boolean(resizeValidation.error) || resizeValidation.pages.length === 0;
+    }
+    return false;
+  }
+  if (state.activeTool === "stamps") {
+    if ((state.stampPreset ?? "approved") === "custom" && !String(state.stampCustomText ?? "").trim()) {
+      return true;
+    }
+    if ((state.stampScope ?? "all") === "range") {
+      const stampValidation = validatePageRange("stamps", String(state.pageRange ?? ""), readyFiles[0].pages ?? 0);
+      return Boolean(stampValidation.error) || stampValidation.pages.length === 0;
+    }
+    return false;
+  }
+  if (state.activeTool === "comments") {
+    return !(state.comments ?? []).some((comment) => String(comment?.text ?? "").trim());
+  }
   if (state.activeTool === "fill-form") {
     return fillableFieldCount(state) === 0;
   }
@@ -932,7 +1103,7 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "flatten-pdf" || tool.id === "edit-metadata" || tool.id === "protect-with-password" || tool.id === "unlock-pdf" || tool.id === "open-in-editor" || tool.id === "add-signature" || tool.id === "crop-pages" || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "flatten-pdf" || tool.id === "edit-metadata" || tool.id === "protect-with-password" || tool.id === "unlock-pdf" || tool.id === "open-in-editor" || tool.id === "add-signature" || tool.id === "crop-pages" || RESIZE_TOOLS.has(tool.id) || RUBBER_STAMP_TOOLS.has(tool.id) || COMMENT_TOOLS.has(tool.id) || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
@@ -942,6 +1113,9 @@ export function toolScreen(state) {
             : tool.id === "fill-form" ? "Save Filled PDF"
                   : tool.id === "add-signature" ? "Save Signed PDF"
                    : tool.id === "crop-pages" ? "Crop PDF"
+                     : tool.id === "resize-pages" ? "Resize Pages"
+                       : tool.id === "stamps" ? "Apply Stamp"
+                         : tool.id === "comments" ? "Save Comments"
                      : tool.id === "flatten-pdf" ? "Flatten PDF"
                        : tool.id === "edit-metadata" ? (state.metaStrip ? "Remove Metadata" : "Save Metadata")
                          : tool.id === "protect-with-password" ? "Protect PDF"
@@ -959,6 +1133,12 @@ export function toolScreen(state) {
     ? "Everything runs in your browser with PDF.js."
     : tool.id === "crop-pages"
       ? "Preview renders with PDF.js; cropping uses pdf-lib and stays on this device."
+       : tool.id === "resize-pages"
+      ? "Pages are embedded losslessly with pdf-lib; text stays selectable. Nothing is uploaded."
+       : tool.id === "stamps"
+      ? "Stamp text and vector borders are drawn locally with pdf-lib. Nothing is uploaded."
+       : tool.id === "comments"
+      ? "The page preview renders with PDF.js; comments are written locally with pdf-lib. Nothing is uploaded."
        : tool.id === "compress"
        ? "Lossless uses pdf-lib; Strong renders pages with PDF.js. Everything stays on this device."
        : tool.id === "flatten-pdf"
@@ -994,6 +1174,8 @@ export function toolScreen(state) {
          ? `${signatureWorkspace(state)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
        : tool.id === "crop-pages"
          ? `<div data-crop-root></div>${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
+       : tool.id === "comments"
+         ? `<div data-comments-root></div>${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`
        : `${pagePickerForTool(state, tool.id)}${state.layout === "mobile" ? `<div class="flow-side-mobile">${workflowOptions(state)}</div>` : ""}`;
   return `<section class="tool-flow screen-enter">
     <button class="back-link" type="button" data-action="back-workflow">${icon("back")} All tools</button>
@@ -1030,6 +1212,9 @@ export function processingScreen(state) {
                 : tool.id === "reorder-pages" ? "Reordering pages"
                    : tool.id === "insert-blank-page" ? "Inserting blank pages"
                      : tool.id === "crop-pages" ? "Cropping your PDF"
+                    : tool.id === "resize-pages" ? "Resizing pages"
+                      : tool.id === "stamps" ? "Applying stamp"
+                        : tool.id === "comments" ? "Saving comments"
                     : tool.id === "page-numbers" ? "Adding page numbers"
                       : tool.id === "add-watermark" ? "Adding watermark"
                         : tool.id === "header-and-footer" ? "Adding header and footer"
@@ -1082,6 +1267,18 @@ function realResultMeta(result) {
   if (result.kind === "crop-pages") {
     return `${result.croppedCount} of ${result.pageCount} page${result.pageCount === 1 ? "" : "s"} cropped`;
   }
+  if (result.kind === "resize-pages") {
+    const dims = result.targetWidth && result.targetHeight
+      ? ` · ${Math.round(result.targetWidth)} × ${Math.round(result.targetHeight)} pt`
+      : "";
+    return `${result.resizedCount} page${result.resizedCount === 1 ? "" : "s"} resized · ${result.presetLabel ?? "Custom"}${dims}`;
+  }
+  if (result.kind === "stamps") {
+    return `${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"} stamped · ${result.stampText ?? "Stamp"}`;
+  }
+  if (result.kind === "comments") {
+    return `${result.commentCount} comment${result.commentCount === 1 ? "" : "s"} added · ${pages}`;
+  }
   if (result.kind === "flatten-pdf") {
     const modeLabel = result.mode === "full" ? `Full visual flatten · ${result.dpi} DPI` : "Form fields only";
     return `${modeLabel} · ${result.flattenedPages ?? result.pageCount} page${(result.flattenedPages ?? result.pageCount) === 1 ? "" : "s"} flattened · ${pages}`;
@@ -1126,6 +1323,9 @@ export function resultScreen(state) {
             : result.kind === "split" ? "Your split files are ready"
        : result.kind === "add-signature" ? "Your signed PDF is ready"
         : result.kind === "crop-pages" ? "Your cropped PDF is ready"
+        : result.kind === "resize-pages" ? "Your resized PDF is ready"
+        : result.kind === "stamps" ? "Your stamped PDF is ready"
+        : result.kind === "comments" ? "Your commented PDF is ready"
         : result.kind === "flatten-pdf" ? "Your flattened PDF is ready"
           : result.kind === "edit-metadata" ? (result.action === "strip" ? "Your cleaned PDF is ready" : "Your updated PDF is ready")
           : result.kind === "protect-with-password" ? "Your protected PDF is ready"
@@ -1148,6 +1348,9 @@ export function resultScreen(state) {
                       : result.kind === "fill-form" ? (result.flattened ? "Form fields were filled and flattened into the page." : "Form fields were filled and remain editable.")
                          : result.kind === "add-signature" ? `Placed ${result.signaturesPlaced} signature${result.signaturesPlaced === 1 ? "" : "s"} on ${result.pagesSigned} page${result.pagesSigned === 1 ? "" : "s"}.`
                             : result.kind === "crop-pages" ? `Cropped ${result.croppedCount} of ${result.pageCount} page${result.pageCount === 1 ? "" : "s"} locally.`
+                            : result.kind === "resize-pages" ? `Resized ${result.resizedCount} page${result.resizedCount === 1 ? "" : "s"} to ${result.presetLabel ?? "the selected size"}; page content was embedded losslessly.`
+                            : result.kind === "stamps" ? `Applied the ${result.stampText ?? "selected"} stamp to ${result.stampedCount} page${result.stampedCount === 1 ? "" : "s"}.`
+                            : result.kind === "comments" ? `Added ${result.commentCount} sticky-note comment${result.commentCount === 1 ? "" : "s"}; page content and existing annotations were preserved.`
                             : result.kind === "flatten-pdf" ? (result.mode === "full"
                               ? `Every page was rendered to an image at ${result.dpi} DPI, so forms, annotations, and stamps can no longer be edited. Text is not selectable.`
                               : "Form field values were locked into the page. Text stays selectable.")
@@ -1210,7 +1413,7 @@ export function resultScreen(state) {
     ${scaleNote}${compressNote}${failures}${outputs}${textPreview}
     <div class="result-actions">
       ${real && result.kind === "pdf-to-text" ? `<button class="button button-secondary" type="button" data-action="copy-text">${icon("file")}Copy text</button>` : ""}
-      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : real && result.kind === "add-signature" ? "Save Signed PDF" : real && result.kind === "crop-pages" ? "Save cropped PDF" : real && result.kind === "protect-with-password" ? "Save protected PDF" : real && result.kind === "unlock-pdf" ? "Save unlocked PDF" : "Save"}</button>
+      <button class="button button-primary" type="button" data-action="save-result">${icon("file")}${real && result.kind === "pdf-to-text" ? "Download .txt" : real && result.kind === "add-signature" ? "Save Signed PDF" : real && result.kind === "crop-pages" ? "Save cropped PDF" : real && result.kind === "resize-pages" ? "Save resized PDF" : real && result.kind === "stamps" ? "Save stamped PDF" : real && result.kind === "comments" ? "Save commented PDF" : real && result.kind === "protect-with-password" ? "Save protected PDF" : real && result.kind === "unlock-pdf" ? "Save unlocked PDF" : "Save"}</button>
       ${real ? "" : `<button class="button button-secondary" type="button" data-action="share-result">${icon("arrow")}Share</button>`}
       ${real && !result.multiFile && result.kind !== "pdf-to-image" && result.kind !== "pdf-to-text" && result.kind !== "scan-document-to-pdf" && result.kind !== "protect-with-password" && result.kind !== "unlock-pdf" ? `<button class="button button-secondary" type="button" data-action="open-editor">${icon("pen")}Open in Editor</button>` : ""}
       <button class="button button-quiet" type="button" data-action="do-another">Do another</button>

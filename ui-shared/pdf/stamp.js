@@ -110,9 +110,9 @@ function hasGlyph(font, cp) {
   return inner.hasGlyphForCodePoint(cp);
 }
 
-export async function prepareFontPlan(pdfDoc, strings) {
+export async function prepareFontPlan(pdfDoc, strings, { standardFont } = {}) {
   const { StandardFonts } = await loadPdfLib();
-  const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const helvetica = await pdfDoc.embedFont(standardFont ?? StandardFonts.Helvetica);
   const nonEmpty = strings.filter((s) => typeof s === "string" && s.length > 0);
   const splitHelveticaRuns = (text) => {
     const clean = String(text ?? "").replace(/\p{Cf}/gu, "");

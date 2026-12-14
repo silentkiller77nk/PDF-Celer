@@ -23,9 +23,9 @@ test("the tool catalog contains every specified tool and marks v1 exclusions as 
   assert.deepEqual(tools.map((tool) => tool.name), expectedNames);
   const expectedReady = [
     "Merge", "Split", "Rotate Pages", "Reorder Pages", "Delete Pages",
-    "Extract Pages", "Insert Blank Page", "Crop PDF", "Flatten PDF", "Compress", "PDF to Image", "PDF to Text",
+    "Extract Pages", "Insert Blank Page", "Crop PDF", "Resize Pages", "Flatten PDF", "Compress", "PDF to Image", "PDF to Text",
     "Image to PDF", "Text to PDF", "Open in Editor", "Add Watermark", "Header and Footer",
-    "Page Numbers", "Fill Form", "Add Signature", "Edit Metadata", "Protect PDF", "Unlock PDF", "Scan Document to PDF"
+    "Page Numbers", "Stamps", "Comments", "Fill Form", "Add Signature", "Edit Metadata", "Protect PDF", "Unlock PDF", "Scan Document to PDF"
   ];
   assert.deepEqual(tools.filter((tool) => tool.status !== "soon").map((tool) => tool.name), expectedReady);
   assert.equal(tools.find((tool) => tool.name === "Compress").status, "basic");
@@ -74,11 +74,46 @@ test("crop-pages opens as a real single-PDF workflow with crop state", async () 
   assert.equal(advanceWorkflow(opened).step, 2);
 });
 
+test("resize, stamps, and comments open as real single-PDF workflows with defaults", async () => {
+  const { createInitialState, openTool } = await loadAppState();
+  const resize = openTool(createInitialState(), "resize-pages");
+  assert.equal(resize.screen, "tool");
+  assert.equal(resize.activeTool, "resize-pages");
+  assert.deepEqual(resize.files, []);
+  assert.equal(resize.resizePreset, "a4");
+  assert.equal(resize.resizeOrientation, "auto");
+  assert.equal(resize.resizeFit, "fit");
+  assert.equal(resize.resizeScope, "all");
+  assert.equal(resize.resizeCustomWidth, 210);
+  assert.equal(resize.resizeCustomHeight, 297);
+  assert.equal(resize.pageRange, "all");
+
+  const stamps = openTool(createInitialState(), "stamps");
+  assert.equal(stamps.screen, "tool");
+  assert.deepEqual(stamps.files, []);
+  assert.equal(stamps.stampPreset, "approved");
+  assert.equal(stamps.stampColor, "red");
+  assert.equal(stamps.stampPosition, "top-right");
+  assert.equal(stamps.stampOpacity, 0.75);
+  assert.equal(stamps.stampAngle, -15);
+  assert.equal(stamps.stampBorder, "double");
+  assert.equal(stamps.stampScope, "all");
+  assert.equal(stamps.pageRange, "all");
+
+  const comments = openTool(createInitialState(), "comments");
+  assert.equal(comments.screen, "tool");
+  assert.deepEqual(comments.files, []);
+  assert.equal(comments.commentPage, 1);
+  assert.equal(comments.commentColor, "yellow");
+  assert.deepEqual(comments.comments, []);
+});
+
 test("soon tools cannot be opened", async () => {
   const { createInitialState, openTool } = await loadAppState();
   const state = createInitialState();
 
-  assert.equal(openTool(state, "resize-pages"), state);
+  assert.equal(openTool(state, "pdf-to-word"), state);
+  assert.equal(openTool(state, "make-searchable-ocr"), state);
 });
 
 test("security tools start with empty passwords and safe permission defaults", async () => {

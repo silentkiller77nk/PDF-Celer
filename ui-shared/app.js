@@ -80,6 +80,25 @@ const state = Object.assign(createInitialState(), {
   cropScope: "all",
   cropPage: 1,
   cropBox: { left: 0, top: 0, width: 1, height: 1 },
+  resizePreset: "a4",
+  resizeCustomWidth: 210,
+  resizeCustomHeight: 297,
+  resizeOrientation: "auto",
+  resizeFit: "fit",
+  resizeScope: "all",
+  stampPreset: "approved",
+  stampCustomText: "",
+  stampColor: "red",
+  stampPosition: "top-right",
+  stampOpacity: 0.75,
+  stampAngle: -15,
+  stampBorder: "double",
+  stampScope: "all",
+  commentPage: 1,
+  commentColor: "yellow",
+  commentAuthor: "",
+  commentSelectedId: null,
+  comments: [],
   numberPosition: "bottom-center",
   numberFormat: "num",
   numberStart: 1,
@@ -206,6 +225,24 @@ const render = () => {
     }
   } else {
     getScreenModule("crop")?.destroyCropSession();
+  }
+  const needsComments = state.screen === "tool" && state.activeTool === "comments" && state.step === 2;
+  if (needsComments) {
+    const token = navigationToken;
+    const commentsModule = getScreenModule("comments");
+    if (commentsModule) {
+      commentsModule.syncComments(state, { render, toast: showToast });
+    } else {
+      loadScreen("comments").then((module) => {
+        if (token === navigationToken && state.screen === "tool" && state.activeTool === "comments" && state.step === 2) {
+          module?.syncComments(state, { render, toast: showToast });
+        }
+      }).catch((error) => {
+        console.error(error);
+      });
+    }
+  } else {
+    getScreenModule("comments")?.destroyCommentsSession();
   }
 };
 
@@ -995,6 +1032,10 @@ const STAMP_TOOLS = new Set([
   "header-and-footer"
 ]);
 
+const RESIZE_TOOLS = new Set(["resize-pages"]);
+const RUBBER_STAMP_TOOLS = new Set(["stamps"]);
+const COMMENT_TOOLS = new Set(["comments"]);
+
 async function runStampTool(runId) {
   const { addHeaderFooter, addPageNumbers, addWatermark } = await import("./pdf/stamp.js");
   if (state.processingRun !== runId) return;
@@ -1090,6 +1131,246 @@ async function runStampTool(runId) {
   state.step = 3;
   state.files = [];
   getScreenModule("tools")?.destroyPagePickerSession();
+  render();
+}
+
+async function runResize(runId, signal) {
+  const { resizePdfPages } = await import("./pdf/resize.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const failToStep2 = (message) => {
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = message;
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(message);
+  };
+
+  let pageRange = "all";
+  if ((state.resizeScope ?? "all") === "range") {
+    const parsed = getScreenModule("tools")
+      ? getScreenModule("tools").validatePageRange("resize-pages", String(state.pageRange ?? ""), entry.pages ?? 0)
+      : { error: "Enter a page range.", pages: [] };
+    if (parsed.error || !parsed.pages.length) {
+      failToStep2(parsed.error || "Choose at least one valid page.");
+      return;
+    }
+    pageRange = String(state.pageRange ?? "");
+  }
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await resizePdfPages({
+      bytes,
+      preset: state.resizePreset ?? "a4",
+      customWidthMm: state.resizeCustomWidth,
+      customHeightMm: state.resizeCustomHeight,
+      orientation: state.resizeOrientation ?? "auto",
+      fitMode: state.resizeFit ?? "fit",
+      pageRange,
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    failToStep2(error?.message || "Could not resize this PDF.");
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "resize-pages",
+    name: `${base} - resized.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    resizedCount: outcome.resizedCount,
+    targetWidth: outcome.targetWidth,
+    targetHeight: outcome.targetHeight,
+    presetLabel: outcome.presetLabel,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
+async function runRubberStamp(runId, signal) {
+  const { addPdfRubberStamp, STAMP_COLORS } = await import("./pdf/rubber-stamp.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const failToStep2 = (message) => {
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = message;
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(message);
+  };
+
+  const scope = state.stampScope ?? "all";
+  let pageRange = "all";
+  if (scope === "first") {
+    pageRange = "1";
+  } else if (scope === "range") {
+    const parsed = getScreenModule("tools")
+      ? getScreenModule("tools").validatePageRange("stamps", String(state.pageRange ?? ""), entry.pages ?? 0)
+      : { error: "Enter a page range.", pages: [] };
+    if (parsed.error || !parsed.pages.length) {
+      failToStep2(parsed.error || "Choose at least one valid page.");
+      return;
+    }
+    pageRange = String(state.pageRange ?? "");
+  }
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await addPdfRubberStamp({
+      bytes,
+      preset: state.stampPreset ?? "approved",
+      text: state.stampCustomText ?? "",
+      color: STAMP_COLORS[state.stampColor] ?? "#DC2626",
+      position: state.stampPosition ?? "top-right",
+      opacity: Number(state.stampOpacity ?? 0.75),
+      angle: Number(state.stampAngle ?? -15),
+      border: state.stampBorder ?? "double",
+      pageRange,
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    failToStep2(error?.message || "Could not stamp this PDF.");
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "stamps",
+    name: `${base} - stamped.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    stampedCount: outcome.stampedCount,
+    stampText: outcome.stampText,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
+  render();
+}
+
+async function runComments(runId, signal) {
+  const { addPdfComments, COMMENT_COLORS } = await import("./pdf/comments.js");
+  if (state.processingRun !== runId) return;
+  const entry = state.files.find((file) => !file.status || file.status === "ready");
+  if (!entry?.file) throw new Error("Choose a PDF first.");
+
+  const failToStep2 = (message) => {
+    state.processingRun = null;
+    state.processingAbort = null;
+    state.progress = 0;
+    state.toolError = message;
+    state.screen = "tool";
+    state.step = 2;
+    render();
+    showToast(message);
+  };
+
+  const items = (state.comments ?? []).filter((comment) => String(comment?.text ?? "").trim());
+  if (!items.length) {
+    failToStep2("Add at least one comment before saving.");
+    return;
+  }
+
+  const onProgress = ({ done, total }) => {
+    if (state.processingRun !== runId) return;
+    state.progress = total ? Math.round((done / total) * 100) : 0;
+    render();
+  };
+
+  let bytes = new Uint8Array(await entry.file.arrayBuffer());
+  let outcome;
+  try {
+    outcome = await addPdfComments({
+      bytes,
+      comments: items.map((comment) => ({
+        page: comment.page,
+        x: comment.x,
+        y: comment.y,
+        text: comment.text,
+        author: comment.author || state.commentAuthor || "You",
+        color: COMMENT_COLORS[comment.color] ?? comment.color
+      })),
+      signal,
+      onProgress
+    });
+  } catch (error) {
+    if (state.processingRun !== runId || error?.name === "AbortError") return;
+    failToStep2(error?.message || "Could not add comments to this PDF.");
+    return;
+  } finally {
+    bytes = null;
+  }
+
+  if (state.processingRun !== runId) return;
+  getScreenModule("comments")?.destroyCommentsSession();
+  const base = entry.name.replace(/\.pdf$/i, "");
+  state.result = {
+    kind: "comments",
+    name: `${base} - commented.pdf`,
+    bytes: outcome.bytes,
+    size: outcome.bytes.byteLength,
+    pageCount: outcome.pageCount,
+    commentCount: outcome.commentCount,
+    failures: []
+  };
+  state.outputName = state.result.name;
+  state.progress = 100;
+  state.processingRun = null;
+  state.processingAbort = null;
+  state.screen = "result";
+  state.step = 3;
+  state.files = [];
   render();
 }
 
@@ -2037,6 +2318,9 @@ function beginProcessing() {
     || toolId === "add-signature"
     || toolId === "scan-document-to-pdf"
     || toolId === "crop-pages"
+    || RESIZE_TOOLS.has(toolId)
+    || RUBBER_STAMP_TOOLS.has(toolId)
+    || COMMENT_TOOLS.has(toolId)
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
   ) {
@@ -2065,6 +2349,9 @@ function beginProcessing() {
                    : toolId === "add-signature" ? runSignature(runId, controller.signal)
                     : toolId === "scan-document-to-pdf" ? runScan(runId, controller.signal)
                          : toolId === "crop-pages" ? runCrop(runId, controller.signal)
+                         : toolId === "resize-pages" ? runResize(runId, controller.signal)
+                           : toolId === "stamps" ? runRubberStamp(runId, controller.signal)
+                             : toolId === "comments" ? runComments(runId, controller.signal)
                          : STAMP_TOOLS.has(toolId) ? runStampTool(runId)
                          : runPageTool(runId);
     job.catch((error) => {
@@ -2112,6 +2399,9 @@ function backWorkflow() {
     || state.activeTool === "open-in-editor"
     || state.activeTool === "add-signature"
     || state.activeTool === "crop-pages"
+    || RESIZE_TOOLS.has(state.activeTool)
+    || RUBBER_STAMP_TOOLS.has(state.activeTool)
+    || COMMENT_TOOLS.has(state.activeTool)
     || PAGE_TOOLS.has(state.activeTool)
     || STAMP_TOOLS.has(state.activeTool)
   ) {
@@ -2147,10 +2437,38 @@ function backWorkflow() {
       state.cropBox = { left: 0, top: 0, width: 1, height: 1 };
       state.pageRange = "";
     }
+    if (state.activeTool === "resize-pages") {
+      state.resizePreset = "a4";
+      state.resizeCustomWidth = 210;
+      state.resizeCustomHeight = 297;
+      state.resizeOrientation = "auto";
+      state.resizeFit = "fit";
+      state.resizeScope = "all";
+      state.pageRange = "all";
+    }
+    if (state.activeTool === "stamps") {
+      state.stampPreset = "approved";
+      state.stampCustomText = "";
+      state.stampColor = "red";
+      state.stampPosition = "top-right";
+      state.stampOpacity = 0.75;
+      state.stampAngle = -15;
+      state.stampBorder = "double";
+      state.stampScope = "all";
+      state.pageRange = "all";
+    }
+    if (state.activeTool === "comments") {
+      state.commentPage = 1;
+      state.commentColor = "yellow";
+      state.commentAuthor = "";
+      state.comments = [];
+      state.pageRange = "";
+    }
     if (state.activeTool === "add-signature") getScreenModule("tools")?.resetSignatureState(state);
   }
   destroyPdfToImageSession();
   getScreenModule("crop")?.destroyCropSession();
+  getScreenModule("comments")?.destroyCommentsSession();
   getScreenModule("tools")?.destroyPagePickerSession();
   state.screen = "tools";
   state.step = 1;
@@ -2319,6 +2637,11 @@ app.addEventListener("click", async (event) => {
     if (state.activeTool === "pdf-to-image") destroyPdfToImageSession();
     if (state.activeTool === "protect-with-password") clearProtectPassword();
     if (state.activeTool === "unlock-pdf") clearUnlockPassword();
+    if (state.activeTool === "comments") {
+      getScreenModule("comments")?.destroyCommentsSession();
+      state.commentPage = 1;
+      state.comments = [];
+    }
     render();
     return;
   }
@@ -2348,7 +2671,7 @@ app.addEventListener("click", async (event) => {
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || state.activeTool === "crop-pages" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || state.activeTool === "crop-pages" || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || COMMENT_TOOLS.has(state.activeTool) || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
@@ -2357,12 +2680,17 @@ app.addEventListener("click", async (event) => {
         state.pickerSelected = [];
         state.pickerActivePage = 1;
         state.reorderOrder = null;
-        state.pageRange = STAMP_TOOLS.has(state.activeTool) || state.activeTool === "pdf-to-text" ? "all" : "";
+        state.pageRange = STAMP_TOOLS.has(state.activeTool) || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || state.activeTool === "pdf-to-text" ? "all" : "";
         if (state.activeTool === "crop-pages") {
           state.cropScope = "all";
           state.cropPage = 1;
           state.cropBox = { left: 0, top: 0, width: 1, height: 1 };
           state.pageRange = "";
+        }
+        if (state.activeTool === "comments") {
+          getScreenModule("comments")?.destroyCommentsSession();
+          state.commentPage = 1;
+          state.comments = [];
         }
         showToast(await addToolFiles([file], { replace: true }));
         break;
@@ -2533,7 +2861,7 @@ app.addEventListener("click", async (event) => {
           break;
         }
         state.toolError = "";
-      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "flatten-pdf" || state.activeTool === "edit-metadata" || state.activeTool === "add-signature" || state.activeTool === "crop-pages" || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "flatten-pdf" || state.activeTool === "edit-metadata" || state.activeTool === "add-signature" || state.activeTool === "crop-pages" || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || COMMENT_TOOLS.has(state.activeTool) || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -2666,6 +2994,7 @@ app.addEventListener("click", async (event) => {
       if (state.activeTool === "scan-document-to-pdf") getScreenModule("scan")?.destroyScanSession(state);
       getScreenModule("tools")?.resetSignatureState(state);
       getScreenModule("crop")?.destroyCropSession();
+      getScreenModule("comments")?.destroyCommentsSession();
       state.pdfPasswordRequired = false;
       state.pdfPasswordError = "";
       Object.assign(state, openTool(state, state.activeTool));
@@ -2912,6 +3241,10 @@ app.addEventListener("input", async (event) => {
       "watermark-font-size": ["watermarkFontSize", (v) => Math.min(144, Math.max(10, Number(v) || 48))],
       "watermark-color": ["watermarkColor", (v) => v],
       "watermark-opacity": ["watermarkOpacity", (v) => Number(v)],
+      "resize-custom-width": ["resizeCustomWidth", (v) => v],
+      "resize-custom-height": ["resizeCustomHeight", (v) => v],
+      "stamp-custom-text": ["stampCustomText", (v) => v],
+      "stamp-opacity": ["stampOpacity", (v) => Math.min(1, Math.max(0.1, Number(v) / 100 || 0.75))],
       "hf-header-left": ["hfHeaderLeft", (v) => v],
       "hf-header-center": ["hfHeaderCenter", (v) => v],
       "hf-header-right": ["hfHeaderRight", (v) => v],
