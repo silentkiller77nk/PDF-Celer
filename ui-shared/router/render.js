@@ -24,7 +24,9 @@ const screenRenderers = {
   viewer: (state, module) => module.viewerScreen(state),
   editor: (state, module) => module.editorScreen(state),
   scan: (state, module) => module.scanScreen(state),
-  pages: (state, module) => module.pagesScreen(state)
+  pages: (state, module) => module.pagesScreen(state),
+  presentation: (state, module) => module.presentationScreen(state),
+  "read-aloud": (state, module) => module.readAloudScreen(state)
 };
 
 export function screenContent(state) {

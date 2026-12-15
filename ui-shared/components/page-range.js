@@ -14,7 +14,7 @@ export function validatePageRange(toolId, value, pageCount, mode = "range") {
   if (toolId === "pdf-to-image") {
     return parsePdfToImageRange(value, pageCount, mode);
   }
-  if (toolId === "page-numbers" || toolId === "add-watermark" || toolId === "header-and-footer" || toolId === "pdf-to-text" || toolId === "resize-pages" || toolId === "stamps") {
+  if (toolId === "page-numbers" || toolId === "add-watermark" || toolId === "header-and-footer" || toolId === "pdf-to-text" || toolId === "resize-pages" || toolId === "stamps" || toolId === "print") {
     const clean = String(value ?? "").trim();
     return parsePdfToImageRange(clean || "all", pageCount, !clean || clean.toLowerCase() === "all" ? "all" : "range");
   }

@@ -83,9 +83,9 @@ const definitions = [
   ["unlock-pdf", "Unlock PDF", "security"],
   ["scan-document-to-pdf", "Scan Document to PDF", "scan"],
   ["make-searchable-ocr", "Make Searchable (OCR)", "scan", "soon"],
-  ["read-aloud", "Read Aloud", "extras", "soon"],
-  ["presentation-mode", "Presentation Mode", "extras", "soon"],
-  ["print", "Print", "extras", "soon"]
+  ["read-aloud", "Read Aloud", "extras"],
+  ["presentation-mode", "Presentation Mode", "extras"],
+  ["print", "Print", "extras"]
 ];
 
 export const tools = definitions.map(([id, name, group, status = "ready"]) => ({

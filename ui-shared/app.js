@@ -168,6 +168,20 @@ let deferredInstallPrompt = null;
 let navigationToken = 0;
 
 let pdfToImageSession = null;
+let printEngine = null;
+
+function destroyPrintSession() {
+  state.printAbort?.abort();
+  state.printAbort = null;
+  state.printBusy = false;
+  state.printProgress = 0;
+  try {
+    printEngine?.destroyPrintSession?.();
+  } catch {
+    // The print session may already be cleaned up.
+  }
+  printEngine = null;
+}
 
 function destroyPdfToImageSession() {
   if (!pdfToImageSession) return;
@@ -205,6 +219,14 @@ const render = () => {
     toast: showToast
   });
   getScreenModule("scan")?.syncScan(state, {
+    render,
+    toast: showToast
+  });
+  getScreenModule("presentation")?.syncPresentation(state, {
+    render,
+    toast: showToast
+  });
+  getScreenModule("read-aloud")?.syncReadAloud(state, {
     render,
     toast: showToast
   });
@@ -301,6 +323,7 @@ async function addToolFiles(files, { replace = false } = {}) {
   render();
 
   const entries = [];
+  let largeFileWarning = false;
   try {
     const { inspectPdfFile } = await import("./pdf/inspect.js");
     for (const file of files) {
@@ -316,7 +339,8 @@ async function addToolFiles(files, { replace = false } = {}) {
         continue;
       }
       if (file.size > 50 * 1024 * 1024) {
-        showToast("Large file (>50 MB) — processing may take a moment");
+        largeFileWarning = true;
+        showToast("Large file (>50 MB) - processing may take a moment");
       }
       const inspection = await inspectPdfFile(file);
       entries.push(toolFileEntry(file, inspection));
@@ -332,12 +356,13 @@ async function addToolFiles(files, { replace = false } = {}) {
   }
   render();
 
+  const warning = largeFileWarning ? " · Large file (>50 MB) - processing may take a moment" : "";
   if (!problems.length) {
-    return entries.length === 1 ? "File added" : `${entries.length} files added`;
+    return `${entries.length === 1 ? "File added" : `${entries.length} files added`}${warning}`;
   }
-  return entries.some((entry) => entry.status === "ready")
+  return `${entries.some((entry) => entry.status === "ready")
     ? `${problems.length} file${problems.length === 1 ? "" : "s"} skipped`
-    : "No readable PDFs were added";
+    : "No readable PDFs were added"}${warning}`;
 }
 
 async function addImageFiles(files) {
@@ -496,6 +521,7 @@ async function openEditorWithFile(file, { tool = "Select" } = {}) {
 }
 
 function commitScreen(screen) {
+  destroyPrintSession();
   if (screen !== "result") state.result = null;
   if (screen !== "processing") {
     state.processingAbort?.abort();
@@ -839,6 +865,54 @@ const PAGE_TOOLS = new Set([
   "reorder-pages",
   "insert-blank-page"
 ]);
+
+async function runPrint() {
+  const entry = (state.files ?? []).find((file) => file?.file && (!file.status || file.status === "ready"));
+  if (!entry?.file) {
+    showToast("Choose a PDF first");
+    return;
+  }
+  if (state.printBusy) return;
+
+  const controller = new AbortController();
+  state.printAbort = controller;
+  state.printBusy = true;
+  state.printProgress = 0;
+  state.toolError = "";
+  render();
+
+  try {
+    printEngine ??= await import("./pdf/print.js");
+    const resolved = printEngine.resolvePrintPages(entry.pages ?? 0, state.printScope, state.pageRange);
+    if (resolved.error) throw new Error(resolved.error);
+    await printEngine.printPdf({
+      file: entry.file,
+      pages: resolved.pages,
+      layout: state.printLayout,
+      signal: controller.signal,
+      onProgress: ({ done, total }) => {
+        if (state.printAbort !== controller) return;
+        state.printProgress = total ? Math.round((done / total) * 100) : 0;
+        render();
+      }
+    });
+    if (state.printAbort === controller) {
+      state.printProgress = 100;
+      showToast(`Prepared ${resolved.pages.length} page${resolved.pages.length === 1 ? "" : "s"} for printing`);
+    }
+  } catch (error) {
+    if (error?.name !== "AbortError" && state.printAbort === controller) {
+      state.toolError = error?.message || "This file is corrupt or not a PDF.";
+      showToast(state.toolError);
+    }
+  } finally {
+    if (state.printAbort === controller) {
+      state.printAbort = null;
+      state.printBusy = false;
+      render();
+    }
+  }
+}
 
 async function runPageTool(runId) {
   const {
@@ -2399,6 +2473,7 @@ function backWorkflow() {
     || state.activeTool === "open-in-editor"
     || state.activeTool === "add-signature"
     || state.activeTool === "crop-pages"
+    || state.activeTool === "print"
     || RESIZE_TOOLS.has(state.activeTool)
     || RUBBER_STAMP_TOOLS.has(state.activeTool)
     || COMMENT_TOOLS.has(state.activeTool)
@@ -2465,7 +2540,15 @@ function backWorkflow() {
       state.pageRange = "";
     }
     if (state.activeTool === "add-signature") getScreenModule("tools")?.resetSignatureState(state);
+    if (state.activeTool === "print") {
+      state.printScope = "all";
+      state.printLayout = "fit";
+      state.printBusy = false;
+      state.printProgress = 0;
+      state.pageRange = "1";
+    }
   }
+  destroyPrintSession();
   destroyPdfToImageSession();
   getScreenModule("crop")?.destroyCropSession();
   getScreenModule("comments")?.destroyCommentsSession();
@@ -2556,7 +2639,14 @@ app.addEventListener("click", async (event) => {
     if (setting === "theme") {
       state.theme = value;
       storage.set("theme", value);
-    } else state[setting] = value;
+    } else {
+      if (setting === "printScope" && value === "range"
+        && (!String(state.pageRange ?? "").trim() || state.pageRange === "all")) {
+        state.pageRange = "1";
+      }
+      if (setting === "printScope" || setting === "printLayout") state.toolError = "";
+      state[setting] = value;
+    }
     render();
     return;
   }
@@ -2612,6 +2702,13 @@ app.addEventListener("click", async (event) => {
   }
   const action = button.dataset.action;
   if (!action) return;
+  if (action.startsWith("read-aloud-speed:")) {
+    getScreenModule("read-aloud")?.setReadAloudSpeed(state, Number(action.split(":")[1]), {
+      render,
+      toast: showToast
+    });
+    return;
+  }
   if (action.startsWith("move-file-up:")) {
     const index = Number(action.split(":")[1]);
     if (index > 0 && index < state.files.length) {
@@ -2635,6 +2732,7 @@ app.addEventListener("click", async (event) => {
   if (action.startsWith("remove-file:")) {
     state.files.splice(Number(action.split(":")[1]), 1);
     if (state.activeTool === "pdf-to-image") destroyPdfToImageSession();
+    if (state.activeTool === "print") destroyPrintSession();
     if (state.activeTool === "protect-with-password") clearProtectPassword();
     if (state.activeTool === "unlock-pdf") clearUnlockPassword();
     if (state.activeTool === "comments") {
@@ -2666,12 +2764,13 @@ app.addEventListener("click", async (event) => {
       });
       break;
     case "add-file":
+      if (state.activeTool === "print") destroyPrintSession();
       if (state.activeTool === "merge") {
         const files = await pickMultipleFiles();
         showToast(await addToolFiles(files));
         break;
       }
-      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || state.activeTool === "crop-pages" || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || COMMENT_TOOLS.has(state.activeTool) || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-text" || state.activeTool === "open-in-editor" || state.activeTool === "crop-pages" || state.activeTool === "print" || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || COMMENT_TOOLS.has(state.activeTool) || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = await openFile();
         if (!file) {
           showToast("No file selected");
@@ -2691,6 +2790,13 @@ app.addEventListener("click", async (event) => {
           getScreenModule("comments")?.destroyCommentsSession();
           state.commentPage = 1;
           state.comments = [];
+        }
+        if (state.activeTool === "print") {
+          state.printScope = "all";
+          state.printLayout = "fit";
+          state.pageRange = "1";
+          state.printBusy = false;
+          state.printProgress = 0;
         }
         showToast(await addToolFiles([file], { replace: true }));
         break;
@@ -2861,7 +2967,7 @@ app.addEventListener("click", async (event) => {
           break;
         }
         state.toolError = "";
-      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "flatten-pdf" || state.activeTool === "edit-metadata" || state.activeTool === "add-signature" || state.activeTool === "crop-pages" || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || COMMENT_TOOLS.has(state.activeTool) || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
+      } else if (state.activeTool === "split" || state.activeTool === "compress" || state.activeTool === "pdf-to-image" || state.activeTool === "pdf-to-text" || state.activeTool === "fill-form" || state.activeTool === "flatten-pdf" || state.activeTool === "edit-metadata" || state.activeTool === "add-signature" || state.activeTool === "crop-pages" || state.activeTool === "print" || RESIZE_TOOLS.has(state.activeTool) || RUBBER_STAMP_TOOLS.has(state.activeTool) || COMMENT_TOOLS.has(state.activeTool) || PAGE_TOOLS.has(state.activeTool) || STAMP_TOOLS.has(state.activeTool)) {
         const file = state.files[0];
         if (!file) {
           showToast(state.activeTool === "pdf-to-image" ? "Choose a PDF to export" : "Choose a PDF first");
@@ -2899,11 +3005,17 @@ app.addEventListener("click", async (event) => {
       render();
       break;
     case "previous-step":
+      if (state.activeTool === "print") destroyPrintSession();
       state.step = Math.max(1, state.step - 1);
       render();
       break;
     case "start-processing":
-      await startProcessing();
+      if (state.activeTool === "print") await runPrint();
+      else await startProcessing();
+      break;
+    case "cancel-print":
+      destroyPrintSession();
+      render();
       break;
     case "cancel-processing":
       window.clearInterval(startProcessing.timer);
@@ -2923,6 +3035,113 @@ app.addEventListener("click", async (event) => {
       state.screen = "tool";
       state.step = 2;
       render();
+      break;
+    case "presentation-pick": {
+      const file = await openFile("application/pdf,.pdf");
+      if (!file) {
+        showToast("No file selected");
+        break;
+      }
+      getScreenModule("presentation")?.destroyPresentationSession();
+      state.presentationPage = 1;
+      state.presentationPageCount = 0;
+      state.presentationFullscreen = false;
+      state.presentationError = "";
+      showToast(await addToolFiles([file], { replace: true }));
+      state.presentationPageCount = state.files[0]?.pages ?? 0;
+      render();
+      break;
+    }
+    case "presentation-start": {
+      const entry = (state.files ?? []).find((file) => file?.file && (!file.status || file.status === "ready"));
+      if (!entry) {
+        showToast("Choose a PDF first");
+        break;
+      }
+      state.step = 2;
+      state.presentationPage = 1;
+      state.presentationPageCount = entry.pages;
+      state.presentationError = "";
+      render();
+      break;
+    }
+    case "presentation-exit":
+      getScreenModule("presentation")?.destroyPresentationSession();
+      state.presentationFullscreen = false;
+      await setScreen("tools");
+      break;
+    case "presentation-prev":
+      getScreenModule("presentation")?.stepPresentationPage(state, -1, { render, toast: showToast });
+      break;
+    case "presentation-next":
+      getScreenModule("presentation")?.stepPresentationPage(state, 1, { render, toast: showToast });
+      break;
+    case "presentation-fullscreen":
+      await getScreenModule("presentation")?.togglePresentationFullscreen(state, { render, toast: showToast });
+      break;
+    case "read-aloud-pick": {
+      const file = await openFile("application/pdf,.pdf");
+      if (!file) {
+        showToast("No file selected");
+        break;
+      }
+      getScreenModule("read-aloud")?.destroyReadAloudSession();
+      state.readAloudPage = 1;
+      state.readAloudPageCount = 0;
+      state.readAloudPages = [];
+      state.readAloudChunkIndex = 0;
+      state.readAloudHasText = null;
+      state.readAloudNotice = "";
+      state.readAloudError = "";
+      state.readAloudExtracting = false;
+      state.readAloudProgress = 0;
+      state.readAloudStatus = "idle";
+      showToast(await addToolFiles([file], { replace: true }));
+      state.readAloudPageCount = state.files[0]?.pages ?? 0;
+      render();
+      break;
+    }
+    case "read-aloud-start": {
+      const entry = (state.files ?? []).find((file) => file?.file && (!file.status || file.status === "ready"));
+      if (!entry) {
+        showToast("Choose a PDF first");
+        break;
+      }
+      state.step = 2;
+      state.readAloudPage = 1;
+      state.readAloudPageCount = entry.pages;
+      state.readAloudPages = [];
+      state.readAloudChunkIndex = 0;
+      state.readAloudHasText = null;
+      state.readAloudNotice = "";
+      state.readAloudError = "";
+      state.readAloudExtracting = false;
+      state.readAloudProgress = 0;
+      state.readAloudStatus = "idle";
+      render();
+      break;
+    }
+    case "read-aloud-exit":
+      getScreenModule("read-aloud")?.destroyReadAloudSession();
+      await setScreen("tools");
+      break;
+    case "read-aloud-prev-page":
+      getScreenModule("read-aloud")?.goToReadAloudPage(state, (Number(state.readAloudPage) || 1) - 1, { render, toast: showToast });
+      break;
+    case "read-aloud-next-page":
+      getScreenModule("read-aloud")?.goToReadAloudPage(state, (Number(state.readAloudPage) || 1) + 1, { render, toast: showToast });
+      break;
+    case "read-aloud-play":
+      getScreenModule("read-aloud")?.playReadAloud(state, { render, toast: showToast });
+      break;
+    case "read-aloud-pause":
+      getScreenModule("read-aloud")?.pauseReadAloud(state, { render, toast: showToast });
+      break;
+    case "read-aloud-resume":
+      getScreenModule("read-aloud")?.resumeReadAloud(state, { render, toast: showToast });
+      break;
+    case "read-aloud-stop":
+      getScreenModule("read-aloud")?.stopReadAloud(state, { render, toast: showToast });
       break;
     case "back-workflow":
       backWorkflow();
@@ -3296,6 +3515,24 @@ app.addEventListener("change", (event) => {
     return;
   }
   if (field.dataset.change === "format") state.format = field.value;
+  if (field.dataset.change === "presentation-jump") {
+    getScreenModule("presentation")?.goToPresentationPage(state, Number(field.value), {
+      render,
+      toast: showToast
+    });
+    return;
+  }
+  if (field.dataset.change === "presentation-auto") {
+    getScreenModule("presentation")?.setPresentationAutoAdvance(state, Number(field.value), { render });
+    return;
+  }
+  if (field.dataset.change === "read-aloud-voice") {
+    getScreenModule("read-aloud")?.setReadAloudVoice(state, field.value, {
+      render,
+      toast: showToast
+    });
+    return;
+  }
   if (field.dataset.toggle === "skipFirstPage") {
     state.skipFirstPage = field.checked;
     render();
@@ -3506,6 +3743,9 @@ document.addEventListener("visibilitychange", () => {
 
 window.addEventListener("pagehide", () => {
   getScreenModule("scan")?.stopScanCamera(state);
+  destroyPrintSession();
+  getScreenModule("presentation")?.destroyPresentationSession();
+  getScreenModule("read-aloud")?.destroyReadAloudSession();
 });
 
 window.addEventListener("pdfceler:screen-loaded", () => render());

@@ -8,7 +8,9 @@ const screenLoaders = {
   scan: () => import("../screens/scan.js"),
   pages: () => import("../screens/pages-manager.js"),
   crop: () => import("../screens/crop.js"),
-  comments: () => import("../screens/comments.js")
+  comments: () => import("../screens/comments.js"),
+  presentation: () => import("../screens/presentation.js"),
+  "read-aloud": () => import("../screens/read-aloud.js")
 };
 
 const modules = new Map();
@@ -16,7 +18,8 @@ const pending = new Map();
 
 export function screenModuleName(screen) {
   if (screen === "tools" || screen === "tool" || screen === "processing" || screen === "result") return "tools";
-  if (screen === "viewer" || screen === "editor" || screen === "scan" || screen === "pages") return screen;
+  if (screen === "viewer" || screen === "editor" || screen === "scan" || screen === "pages"
+    || screen === "presentation" || screen === "read-aloud") return screen;
   return null;
 }
 

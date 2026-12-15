@@ -4,7 +4,8 @@
 // message is the reliable signal.
 export function isEncryptedPdfError(error) {
   return /encrypted/i.test(error?.message ?? "")
-    || /encrypted/i.test(error?.name ?? "");
+    || /encrypted/i.test(error?.name ?? "")
+    || error?.name === "PasswordException";
 }
 
 export function pdfFailureMessage(error) {

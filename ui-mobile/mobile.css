@@ -143,4 +143,30 @@
   .comment-row { grid-template-columns: auto minmax(0, 1fr); }
   .comment-row-actions { grid-column: 1 / -1; }
   .comment-row-actions .button { flex: 1; }
+
+  /* Print PDF */
+  .print-selection-summary { font-size: 12px; }
+  .print-progress progress { min-height: 44px; }
+
+  /* Presentation Mode */
+  .presentation-bar { flex-direction: column; align-items: stretch; }
+  .presentation-nav { justify-content: space-between; width: 100%; }
+  .presentation-nav .button { flex: 1; min-height: 44px; }
+  .presentation-counter { justify-content: center; }
+  .presentation-toolbar { justify-content: space-between; margin-left: 0; }
+  .presentation-toolbar .button { min-height: 44px; }
+  .presentation-stage { min-height: 52vh; padding: 8px; }
+  .presentation-help { font-size: 11px; }
+
+  /* Read Aloud */
+  .read-aloud-bar { flex-direction: column; align-items: stretch; }
+  .read-aloud-page-nav { justify-content: space-between; margin-left: 0; width: 100%; }
+  .read-aloud-page-nav .button { flex: 1; min-height: 44px; }
+  .read-aloud-controls { align-items: stretch; flex-direction: column; }
+  .read-aloud-transport .button { flex: 1; min-width: 0; }
+  .read-aloud-speeds .choice { flex: 1; min-height: 44px; }
+  .read-aloud-voice-label { align-items: stretch; flex-direction: column; }
+  .read-aloud-voice-label .text-input { width: 100%; }
+  .read-aloud-status { margin-left: 0; text-align: center; }
+  .read-aloud-text { font-size: 16px; }
 }

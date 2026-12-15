@@ -41,7 +41,28 @@ export function createInitialState() {
     unlockQuality: "standard",
     cropScope: "all",
     cropPage: 1,
-    cropBox: { left: 0, top: 0, width: 1, height: 1 }
+    cropBox: { left: 0, top: 0, width: 1, height: 1 },
+    printScope: "all",
+    printLayout: "fit",
+    printBusy: false,
+    printProgress: 0,
+    presentationPage: 1,
+    presentationPageCount: 0,
+    presentationAutoAdvance: 0,
+    presentationFullscreen: false,
+    presentationError: "",
+    readAloudPage: 1,
+    readAloudPageCount: 0,
+    readAloudPages: [],
+    readAloudChunkIndex: 0,
+    readAloudSpeed: 1,
+    readAloudVoice: "",
+    readAloudStatus: "idle",
+    readAloudExtracting: false,
+    readAloudProgress: 0,
+    readAloudHasText: null,
+    readAloudNotice: "",
+    readAloudError: ""
   };
 }
 
@@ -91,6 +112,45 @@ export function openTool(state, toolId) {
       scanPageSize: "fit"
     };
   }
+  if (toolId === "presentation-mode") {
+    return {
+      ...state,
+      screen: "presentation",
+      activeTool: toolId,
+      step: 1,
+      result: null,
+      toolError: "",
+      files: [],
+      presentationPage: 1,
+      presentationPageCount: 0,
+      presentationAutoAdvance: 0,
+      presentationFullscreen: false,
+      presentationError: ""
+    };
+  }
+  if (toolId === "read-aloud") {
+    return {
+      ...state,
+      screen: "read-aloud",
+      activeTool: toolId,
+      step: 1,
+      result: null,
+      toolError: "",
+      files: [],
+      readAloudPage: 1,
+      readAloudPageCount: 0,
+      readAloudPages: [],
+      readAloudChunkIndex: 0,
+      readAloudSpeed: 1,
+      readAloudVoice: "",
+      readAloudStatus: "idle",
+      readAloudExtracting: false,
+      readAloudProgress: 0,
+      readAloudHasText: null,
+      readAloudNotice: "",
+      readAloudError: ""
+    };
+  }
   const usesRealFiles = toolId === "merge"
     || toolId === "split"
     || toolId === "compress"
@@ -103,6 +163,7 @@ export function openTool(state, toolId) {
     || toolId === "edit-metadata"
     || toolId === "protect-with-password"
     || toolId === "unlock-pdf"
+    || toolId === "print"
     || PAGE_TOOLS.has(toolId)
     || STAMP_TOOLS.has(toolId)
     || TEXT_TOOLS.has(toolId)
@@ -159,6 +220,15 @@ export function openTool(state, toolId) {
           unlockQuality: "standard"
         }
       : {}),
+    ...(toolId === "print"
+      ? {
+          printScope: "all",
+          printLayout: "fit",
+          printBusy: false,
+          printProgress: 0,
+          pageRange: "1"
+        }
+      : {}),
     ...(CROP_TOOLS.has(toolId)
       ? {
           cropScope: "all",
@@ -205,6 +275,9 @@ export function openTool(state, toolId) {
 }
 
 export function advanceWorkflow(state) {
+  if (state.screen === "presentation" || state.screen === "read-aloud") {
+    return state.step < 2 ? { ...state, step: 2 } : state;
+  }
   if (state.screen !== "tool") return state;
   if (state.step < 3) return { ...state, step: state.step + 1 };
   return { ...state, screen: "result", step: 3 };

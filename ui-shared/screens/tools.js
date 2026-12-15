@@ -602,6 +602,48 @@ function fillFormFieldsView(state) {
   </div>`;
 }
 
+function printOptions(state) {
+  const entry = (state.files ?? []).find((file) => !file.status || file.status === "ready");
+  const pageCount = entry?.pages ?? 0;
+  const scope = state.printScope === "range" ? "range" : "all";
+  const rangeText = String(state.pageRange ?? "").trim();
+  const validation = scope === "range" && rangeText
+    ? validatePageRange("print", rangeText, pageCount)
+    : null;
+  const selected = scope === "all"
+    ? pageCount
+    : validation && !validation.error ? validation.pages?.length ?? 0 : 0;
+  const layout = state.printLayout === "actual" ? "actual" : "fit";
+  const busy = Boolean(state.printBusy);
+  const progress = Math.max(0, Math.min(100, Number(state.printProgress) || 0));
+  return `<div class="field">
+      <span class="field-title">Pages to print</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="printScope:all" aria-pressed="${scope === "all"}">All pages</button>
+        <button class="choice" type="button" data-setting="printScope:range" aria-pressed="${scope === "range"}">Custom range</button>
+      </div>
+    </div>
+    ${scope === "range" ? renderPageRangeField({
+      label: "Custom pages",
+      toolId: "print",
+      value: rangeText,
+      pageCount,
+      note: "Use commas for separate pages or ranges, for example 1, 3-5."
+    }) : ""}
+    <div class="print-selection-summary" role="status"><strong>${selected}</strong> of ${pageCount} page${pageCount === 1 ? "" : "s"} selected</div>
+    <div class="field">
+      <span class="field-title">Scale</span>
+      <div class="choice-row">
+        <button class="choice" type="button" data-setting="printLayout:fit" aria-pressed="${layout === "fit"}">Fit to page</button>
+        <button class="choice" type="button" data-setting="printLayout:actual" aria-pressed="${layout === "actual"}">Actual size</button>
+      </div>
+    </div>
+    ${busy
+      ? `<div class="print-progress" role="status"><progress max="100" value="${progress}" aria-label="Print preparation progress"></progress><span class="mono">${progress}%</span></div><p class="muted" style="margin:6px 0 0">Rendering pages at 150 DPI. Your print dialog opens after all selected pages are ready.</p>`
+      : `<p class="muted" style="margin:0">Pages are rendered one at a time at 150 DPI, then sent once to your browser's print dialog. Nothing is uploaded.</p>`}
+  `;
+}
+
 function compressOptions(state) {
   const mode = state.compressMode ?? "lossless";
   const preset = state.compressPreset ?? "balanced";
@@ -795,6 +837,7 @@ export function workflowOptions(state) {
   if (id === "edit-metadata") return metadataOptions(state);
   if (id === "protect-with-password") return protectOptions(state);
   if (id === "unlock-pdf") return unlockOptions(state);
+  if (id === "print") return printOptions(state);
   if (id === "add-signature") {
     return `<p class="muted">Create a signature, then click the PDF page to place it. Drag to move it and use the corner handle or the − / + buttons to resize.</p>`;
   }
@@ -875,6 +918,7 @@ function stepCopy(tool, step) {
     if (tool.id === "unlock-pdf") return "Choose a password-protected PDF. You will enter its password in the next step.";
     if (tool.id === "add-signature") return "Choose the PDF you want to sign.";
     if (tool.id === "open-in-editor") return "Choose the PDF you want to add text, marks, highlights, drawings, or images to.";
+    if (tool.id === "print") return "Choose the PDF you want to print.";
     return "Choose the files for this demo workflow.";
   }
   if (tool.id === "merge") return "Confirm the merge order.";
@@ -902,6 +946,7 @@ function stepCopy(tool, step) {
   if (tool.id === "protect-with-password") return "Set a password and choose what the document allows.";
   if (tool.id === "unlock-pdf") return "Enter the current password and choose the image quality.";
   if (tool.id === "add-signature") return "Create a signature, then click the page to place it.";
+  if (tool.id === "print") return "Choose pages, scale, and the page layout for printing.";
   return `Set up your ${tool.name.toLowerCase()} preview.`;
 }
 
@@ -912,7 +957,7 @@ const CROP_TOOLS = new Set(["crop-pages"]);
 const RESIZE_TOOLS = new Set(["resize-pages"]);
 const RUBBER_STAMP_TOOLS = new Set(["stamps"]);
 const COMMENT_TOOLS = new Set(["comments"]);
-const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "flatten-pdf", "edit-metadata", "protect-with-password", "unlock-pdf", "open-in-editor", "add-signature", "scan-document-to-pdf", ...CROP_TOOLS, ...RESIZE_TOOLS, ...RUBBER_STAMP_TOOLS, ...COMMENT_TOOLS, ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
+const REAL_TOOLS = new Set(["merge", "split", "compress", "image-to-pdf", "pdf-to-image", "fill-form", "flatten-pdf", "edit-metadata", "protect-with-password", "unlock-pdf", "open-in-editor", "add-signature", "scan-document-to-pdf", "print", ...CROP_TOOLS, ...RESIZE_TOOLS, ...RUBBER_STAMP_TOOLS, ...COMMENT_TOOLS, ...PAGE_TOOLS, ...STAMP_TOOLS, ...TEXT_TOOLS]);
 
 function fillableFieldCount(state) {
   return (state.formFields ?? []).filter((field) => !field.readOnly).length;
@@ -1020,6 +1065,15 @@ export function isWorkflowActionDisabled(state) {
   }
   if (!readyFiles.length) return true;
 
+  if (state.activeTool === "print") {
+    if (state.printBusy) return true;
+    if ((state.printScope ?? "all") !== "range") return (readyFiles[0].pages ?? 0) < 1;
+    const rangeText = String(state.pageRange ?? "").trim();
+    if (!rangeText) return true;
+    const printValidation = validatePageRange("print", rangeText, readyFiles[0].pages ?? 0);
+    return Boolean(printValidation.error) || printValidation.pages.length === 0;
+  }
+
   if (state.activeTool === "merge") return readyFiles.length < 2;
   if (state.activeTool === "image-to-pdf") return readyFiles.length === 0;
   if (state.activeTool === "split" && (state.splitMode ?? "range") === "every") {
@@ -1103,7 +1157,7 @@ export function toolScreen(state) {
   const tool = activeTool(state);
   const step = state.step;
   const realTool = REAL_TOOLS.has(tool.id);
-  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "flatten-pdf" || tool.id === "edit-metadata" || tool.id === "protect-with-password" || tool.id === "unlock-pdf" || tool.id === "open-in-editor" || tool.id === "add-signature" || tool.id === "crop-pages" || RESIZE_TOOLS.has(tool.id) || RUBBER_STAMP_TOOLS.has(tool.id) || COMMENT_TOOLS.has(tool.id) || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
+  const singlePdf = tool.id === "split" || tool.id === "compress" || tool.id === "pdf-to-image" || tool.id === "pdf-to-text" || tool.id === "fill-form" || tool.id === "flatten-pdf" || tool.id === "edit-metadata" || tool.id === "protect-with-password" || tool.id === "unlock-pdf" || tool.id === "open-in-editor" || tool.id === "add-signature" || tool.id === "crop-pages" || tool.id === "print" || RESIZE_TOOLS.has(tool.id) || RUBBER_STAMP_TOOLS.has(tool.id) || COMMENT_TOOLS.has(tool.id) || PAGE_TOOLS.has(tool.id) || STAMP_TOOLS.has(tool.id);
   const step2Cta = tool.id === "page-numbers" ? "Add page numbers"
     : tool.id === "add-watermark" ? "Add watermark"
       : tool.id === "header-and-footer" ? "Add header and footer"
@@ -1120,6 +1174,7 @@ export function toolScreen(state) {
                        : tool.id === "edit-metadata" ? (state.metaStrip ? "Remove Metadata" : "Save Metadata")
                          : tool.id === "protect-with-password" ? "Protect PDF"
                            : tool.id === "unlock-pdf" ? "Unlock PDF"
+                : tool.id === "print" ? "Print PDF"
                 : realTool ? "Create files" : "Create preview";
   const addLabel = tool.id === "merge" ? "Add PDFs"
     : singlePdf ? "Choose PDF"
@@ -1149,7 +1204,9 @@ export function toolScreen(state) {
        ? "The file is encrypted locally with the PDF Standard security handler (RC4, 128-bit). Nothing is uploaded."
        : tool.id === "unlock-pdf"
        ? "Pages are rendered one at a time with PDF.js and rebuilt as images locally. Nothing is uploaded."
-       : "Everything runs in your browser with pdf-lib.";
+       : tool.id === "print"
+        ? "Each selected page is rendered once at 150 DPI with PDF.js, then handed to your browser's print dialog. Nothing is uploaded."
+        : "Everything runs in your browser with pdf-lib.";
   const passwordPrompt = state.pdfPasswordRequired ? `<div class="modal-backdrop"><form class="dialog" data-viewer-password-form role="dialog" aria-modal="true" aria-labelledby="pdf-password-title">
     <h2 id="pdf-password-title">Password required</h2>
     <p>This PDF is protected. Enter its password to open it.</p>
@@ -1188,7 +1245,9 @@ export function toolScreen(state) {
         ${state.toolError ? `<p class="muted" style="color:var(--danger);margin:12px 0 0">${escapeHtml(state.toolError)}</p>` : ""}
         <div class="flow-actions">
           <button class="button button-quiet" type="button" data-action="${step === 1 ? "back-workflow" : "previous-step"}">${step === 1 ? "Cancel" : "Back"}</button>
-          <button class="button button-primary" type="button" data-action="${step === 1 ? "next-step" : "start-processing"}" ${isWorkflowActionDisabled(state) ? "disabled" : ""}>${step === 1 ? "Continue" : step2Cta}${icon("arrow", "", 17)}</button>
+          ${tool.id === "print" && state.printBusy
+            ? `<button class="button button-primary" type="button" data-action="cancel-print">Cancel printing</button>`
+            : `<button class="button button-primary" type="button" data-action="${step === 1 ? "next-step" : "start-processing"}" ${isWorkflowActionDisabled(state) ? "disabled" : ""}>${step === 1 ? "Continue" : step2Cta}${icon("arrow", "", 17)}</button>`}
         </div>
       </div>
       ${state.layout === "desktop" ? `<aside class="panel flow-side">${step === 1

@@ -43,6 +43,7 @@ export function topbar(state) {
     home: "Home", tools: "All tools", settings: "Settings", files: "My files",
     viewer: state.fileName, editor: state.fileName, pages: "Manage pages",
     scan: "Scan document", onboarding: "Welcome to PDF Celer",
+    presentation: "Presentation Mode", "read-aloud": "Read Aloud",
     tool: activeTool(state).name, processing: activeTool(state).name, result: "All done"
   })[state.screen] ?? "PDF Celer";
   const brand = `<div class="brand"><span class="brand-mark">${icon("file")}</span><span>PDF CELER</span></div>`;
@@ -74,7 +75,7 @@ export function topbar(state) {
 export function mobileNavigation(state) {
   if (state.layout !== "mobile") return "";
   const entries = [["home", "Home", "home"], ["tools", "Tools", "grid"], ["files", "Files", "file"], ["settings", "Settings", "settings"]];
-  const current = ["viewer", "editor", "pages", "tool", "processing", "result", "scan"].includes(state.screen) ? "" : state.screen;
+  const current = ["viewer", "editor", "pages", "tool", "processing", "result", "scan", "presentation", "read-aloud"].includes(state.screen) ? "" : state.screen;
   const mobileActions = state.screen === "viewer" || state.screen === "editor" ? "" : `
     <button class="mobile-plus" type="button" data-action="toggle-plus" aria-label="Open, create, or scan">${icon(state.plusMenu ? "close" : "plus")}</button>
     <div class="mobile-plus-menu" ${state.plusMenu ? "" : "hidden"}>
